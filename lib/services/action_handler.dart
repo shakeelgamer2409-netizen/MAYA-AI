@@ -9,6 +9,11 @@ import 'shizuku_service.dart';
 import 'screen_automation_service.dart';
 import 'task_executor.dart';
 import 'ai_service.dart';
+import 'automation_service.dart';
+import 'builder_service.dart';
+import 'media_studio_service.dart';
+import 'privacy_service.dart';
+import 'aira_native_service.dart';
 
 class ActionHandler {
   final AppLauncherService _appLauncher = AppLauncherService();
@@ -91,6 +96,156 @@ class ActionHandler {
         case 'set_brightness':
           result = await _systemControl.setBrightness(
             (action.params['level'] as num?)?.toInt() ?? 50,
+          );
+          break;
+
+        case 'toggle_flashlight':
+          result = await _systemControl.toggleFlashlight(
+            enable: action.params['enable'] as bool?,
+          );
+          break;
+
+        case 'set_ringer_mode':
+          result = await _systemControl.setRingerMode(
+            action.params['mode'] as String? ?? 'normal',
+          );
+          break;
+
+        case 'media_control':
+          result = await _systemControl.mediaControl(
+            action.params['action'] as String? ?? 'play_pause',
+          );
+          break;
+
+        case 'toggle_dnd':
+          result = await _systemControl.toggleDnd(
+            action.params['enable'] as bool? ?? true,
+          );
+          break;
+
+        case 'lock_screen':
+          result = await _systemControl.lockScreen();
+          break;
+
+        case 'open_quick_settings':
+          result = await _systemControl.openQuickSettings();
+          break;
+
+        case 'open_recents':
+          result = await _systemControl.openRecents();
+          break;
+
+        case 'open_system_panel':
+          result = await _systemControl.openSystemPanel(
+            action.params['panel'] as String? ?? 'internet',
+          );
+          break;
+
+        case 'get_device_status':
+        case 'device_diagnostics':
+          final base = await _systemControl.getDeviceStatus();
+          final voiceLock = await AiraNativeService.isVoiceLockEnabled();
+          final incognito = await PrivacyService.isIncognitoMode();
+          final eco = await PrivacyService.isEcoBatteryMode();
+          result = '$base | Voice Lock: ${voiceLock ? "ON" : "OFF"} | Privacy Incognito: ${incognito ? "ON" : "OFF"} | Eco Mode: ${eco ? "ON" : "OFF"}';
+          break;
+
+        case 'speak_briefing':
+          final now = DateTime.now();
+          final base = await _systemControl.getDeviceStatus();
+          final rules = await AutomationService.getRules();
+          final activeRules = rules.where((r) => r.enabled).length;
+          result = 'Jarvis Briefing (${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}): $base. $activeRules automation rules active.';
+          break;
+
+        case 'create_automation':
+          final name = action.params['name'] as String? ?? 'Jarvis Automation';
+          final trigger = action.params['trigger'] as String? ?? 'manual';
+          final filter = action.params['filter'] as String? ?? '';
+          final actType = action.params['action_type'] as String? ?? 'toggle_dnd';
+          final actParam = action.params['action_param']?.toString() ?? 'true';
+          await AutomationService.addRule(
+            AutomationRule(
+              id: 'auto_${DateTime.now().millisecondsSinceEpoch}',
+              name: name,
+              trigger: trigger,
+              triggerFilter: filter,
+              actionType: actType,
+              actionParam: actParam,
+            ),
+          );
+          result = 'Automation "$name" created ($trigger → $actType $actParam). Open Automation Studio to manage it.';
+          break;
+
+        case 'list_automations':
+          final rules = await AutomationService.getRules();
+          if (rules.isEmpty) {
+            result = 'No automations configured yet.';
+          } else {
+            result = rules
+                .map((r) => '${r.enabled ? "[ON]" : "[OFF]"} ${r.name}: ${r.trigger} → ${r.actionType}')
+                .join('\n');
+          }
+          break;
+
+        case 'generate_image':
+          final imgPrompt = action.params['prompt'] as String? ?? action.response;
+          final imgStyle = action.params['style'] as String? ?? 'Anime';
+          final imgItem = await MediaStudioService.generatePhoto(
+            prompt: imgPrompt,
+            style: imgStyle,
+          );
+          result = 'AI Photo "${imgItem.title}" created in Aira Creative Studio! Open Creative Studio to view or share.';
+          break;
+
+        case 'generate_video':
+          final vidPrompt = action.params['prompt'] as String? ?? action.response;
+          final vidStyle = action.params['style'] as String? ?? 'Cinematic';
+          final vidItem = await MediaStudioService.generateVideoReel(
+            aiService: aiService ?? AiService(),
+            prompt: vidPrompt,
+            style: vidStyle,
+          );
+          result = 'AI Video Reel "${vidItem.title}" generated in Aira Creative Studio!';
+          break;
+
+        case 'generate_3d_video':
+          final v3dPrompt = action.params['prompt'] as String? ?? action.response;
+          final v3dItem = await MediaStudioService.generate3DVideo(
+            aiService: aiService ?? AiService(),
+            prompt: v3dPrompt,
+          );
+          result = '3D Motion Video "${v3dItem.title}" rendered in Aira Creative Studio!';
+          break;
+
+        case 'build_website':
+        case 'build_app':
+          if (aiService == null) {
+            result = 'AI service unavailable for building.';
+            break;
+          }
+          final type = action.action == 'build_website' ? 'website' : 'flutter_app';
+          final prompt = action.params['prompt'] as String? ?? action.response;
+          onProgress?.call('Building ${type == 'website' ? 'professional website' : 'Flutter app'}...');
+          final project = await BuilderService.generateProject(
+            aiService: aiService,
+            type: type,
+            prompt: prompt,
+          );
+          result = '${type == 'website' ? 'Website' : 'Flutter App'} "${project.title}" built and saved in Aira App & Web Studio! Open Studio to preview or export.';
+          break;
+
+        case 'answer_call':
+          result = await _systemControl.answerCall();
+          break;
+
+        case 'end_call':
+          result = await _systemControl.endCall();
+          break;
+
+        case 'set_speakerphone':
+          result = await _systemControl.setSpeakerphone(
+            action.params['on'] as bool? ?? true,
           );
           break;
 

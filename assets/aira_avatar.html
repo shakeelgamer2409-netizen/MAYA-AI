@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Aira 3D Avatar</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 38%, #1e1b3a 0%, #0d0c18 65%, #07070c 100%);
+      touch-action: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+    #fallback {
+      display: none;
+      position: absolute;
+      inset: 0;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="fallback"></canvas>
+
+  <script>
+    let avatarState = 'idle'; // idle | listening | thinking | speaking
+    let audioLevel = 0.0;
+    let accentHex = 0x7c6cf0;
+
+    window.setAvatarState = function(state) {
+      avatarState = state || 'idle';
+    };
+
+    let ecoMode = false;
+    let phonemeMouthY = 0.22;
+    let phonemeMouthX = 1.0;
+    let lastPhonemeTime = 0;
+    window.setEcoMode = (v) => { ecoMode = !!v; };
+    window.setLipSyncPhoneme = (p) => {
+      lastPhonemeTime = performance.now();
+      if (p === 'aa') { phonemeMouthY = 1.65; phonemeMouthX = 1.12; }
+      else if (p === 'oh' || p === 'oo') { phonemeMouthY = 1.3; phonemeMouthX = 0.65; }
+      else if (p === 'ee') { phonemeMouthY = 0.78; phonemeMouthX = 1.38; }
+      else { phonemeMouthY = 0.22; phonemeMouthX = 1.0; }
+    };
+    window.setAudioLevel = function(level) {
+      audioLevel = Math.max(0, Math.min(1, Number(level) || 0));
+    };
+
+    window.setThemeColor = function(hex) {
+      if (typeof hex === 'string' && hex.startsWith('#')) {
+        accentHex = parseInt(hex.slice(1), 16);
+      }
+    };
+  </script>
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <script>
+    (function initAvatar() {
+      if (typeof THREE === 'undefined') {
+        startCanvas2DFallback();
+        return;
+      }
+
+      let renderer;
+      try {
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      } catch (e) {
+        startCanvas2DFallback();
+        return;
+      }
+
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      document.body.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.1, 50);
+      camera.position.set(0, 0.28, 3.6);
+
+      // Lighting
+      const ambient = new THREE.AmbientLight(0xdcd6ff, 1.35);
+      scene.add(ambient);
+
+      const keyLight = new THREE.DirectionalLight(0xffffff, 1.45);
+      keyLight.position.set(2.2, 3.0, 3.5);
+      scene.add(keyLight);
+
+      const rimLight = new THREE.DirectionalLight(0x7c6cf0, 1.6);
+      rimLight.position.set(-2.5, 1.5, -2.0);
+      scene.add(rimLight);
+
+      const fillLight = new THREE.PointLight(0x38bdf8, 0.9, 10);
+      fillLight.position.set(1.5, -0.5, 2.5);
+      scene.add(fillLight);
+
+      // Root group
+      const root = new THREE.Group();
+      scene.add(root);
+
+      // Materials
+      const skinMat = new THREE.MeshStandardMaterial({ color: 0xffe4d6, roughness: 0.55, metalness: 0.02 });
+      const hairMat = new THREE.MeshStandardMaterial({ color: 0x241e46, roughness: 0.42, metalness: 0.15 });
+      const hairAccentMat = new THREE.MeshStandardMaterial({ color: 0x6c5ce7, roughness: 0.35, metalness: 0.25, emissive: 0x2a1f66, emissiveIntensity: 0.35 });
+      const outfitMat = new THREE.MeshStandardMaterial({ color: 0x181826, roughness: 0.6, metalness: 0.1 });
+      const collarMat = new THREE.MeshStandardMaterial({ color: 0x7c6cf0, roughness: 0.3, metalness: 0.3, emissive: 0x3b2f9e, emissiveIntensity: 0.4 });
+      const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const irisMat = new THREE.MeshBasicMaterial({ color: 0x7c6cf0 });
+      const pupilMat = new THREE.MeshBasicMaterial({ color: 0x110e24 });
+      const blushMat = new THREE.MeshBasicMaterial({ color: 0xff8fa3, transparent: true, opacity: 0.42 });
+      const mouthMat = new THREE.MeshBasicMaterial({ color: 0xd94b6a });
+      const glowMat = new THREE.MeshBasicMaterial({ color: 0x7c6cf0, transparent: true, opacity: 0.65 });
+
+      // Aura ring behind Aira
+      const auraGeo = new THREE.TorusGeometry(1.18, 0.018, 16, 80);
+      const auraMat = new THREE.MeshBasicMaterial({ color: 0x7c6cf0, transparent: true, opacity: 0.55 });
+      const auraRing = new THREE.Mesh(auraGeo, auraMat);
+      auraRing.position.set(0, 0.2, -0.55);
+      scene.add(auraRing);
+
+      // Outer tech ring
+      const outerGeo = new THREE.TorusGeometry(1.36, 0.008, 12, 80);
+      const outerMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.3 });
+      const outerRing = new THREE.Mesh(outerGeo, outerMat);
+      outerRing.position.set(0, 0.2, -0.65);
+      scene.add(outerRing);
+
+      // Torso & Shoulders
+      const bodyGroup = new THREE.Group();
+      root.add(bodyGroup);
+
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.26, 20), skinMat);
+      neck.position.set(0, -0.32, 0);
+      bodyGroup.add(neck);
+
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.72, 24), outfitMat);
+      torso.position.set(0, -0.74, 0);
+      bodyGroup.add(torso);
+
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.045, 12, 32), collarMat);
+      collar.rotation.x = Math.PI / 2 - 0.15;
+      collar.position.set(0, -0.43, 0.02);
+      bodyGroup.add(collar);
+
+      // Core chest gem
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), glowMat);
+      gem.position.set(0, -0.58, 0.34);
+      bodyGroup.add(gem);
+
+      // Head group
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, 0.22, 0);
+      root.add(headGroup);
+
+      // Anime Head (slightly tapered jaw via scale)
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.52, 36, 36), skinMat);
+      head.scale.set(1.0, 1.04, 0.94);
+      headGroup.add(head);
+
+      // Cheeks (blush)
+      const leftBlush = new THREE.Mesh(new THREE.CircleGeometry(0.075, 20), blushMat);
+      leftBlush.position.set(-0.24, -0.1, 0.44);
+      leftBlush.rotation.y = -0.35;
+      headGroup.add(leftBlush);
+
+      const rightBlush = new THREE.Mesh(new THREE.CircleGeometry(0.075, 20), blushMat);
+      rightBlush.position.set(0.24, -0.1, 0.44);
+      rightBlush.rotation.y = 0.35;
+      headGroup.add(rightBlush);
+
+      // Eyes
+      function createEye(side) {
+        const eyeGroup = new THREE.Group();
+        eyeGroup.position.set(side * 0.19, 0.02, 0.445);
+        eyeGroup.rotation.y = side * 0.16;
+
+        const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.095, 20, 20), eyeWhiteMat);
+        sclera.scale.set(1.0, 1.25, 0.35);
+        eyeGroup.add(sclera);
+
+        const iris = new THREE.Mesh(new THREE.CircleGeometry(0.068, 24), irisMat);
+        iris.scale.set(0.92, 1.22, 1);
+        iris.position.set(0, -0.005, 0.036);
+        eyeGroup.add(iris);
+
+        const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.036, 20), pupilMat);
+        pupil.scale.set(0.9, 1.15, 1);
+        pupil.position.set(0, -0.005, 0.038);
+        eyeGroup.add(pupil);
+
+        // Anime eye sparkle
+        const sparkle1 = new THREE.Mesh(new THREE.CircleGeometry(0.018, 12), eyeWhiteMat);
+        sparkle1.position.set(-0.024, 0.032, 0.041);
+        eyeGroup.add(sparkle1);
+
+        const sparkle2 = new THREE.Mesh(new THREE.CircleGeometry(0.009, 12), eyeWhiteMat);
+        sparkle2.position.set(0.022, -0.025, 0.041);
+        eyeGroup.add(sparkle2);
+
+        // Eyelash
+        const lash = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.022, 0.03), pupilMat);
+        lash.position.set(0, 0.105, 0.032);
+        lash.rotation.z = side * -0.08;
+        eyeGroup.add(lash);
+
+        return eyeGroup;
+      }
+
+      const leftEye = createEye(-1);
+      const rightEye = createEye(1);
+      headGroup.add(leftEye);
+      headGroup.add(rightEye);
+
+      // Cute subtle nose
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.04, 12), skinMat);
+      nose.position.set(0, -0.08, 0.49);
+      nose.rotation.x = Math.PI / 2;
+      headGroup.add(nose);
+
+      // Mouth (scales vertically for lip-sync)
+      const mouth = new THREE.Mesh(new THREE.CircleGeometry(0.045, 20), mouthMat);
+      mouth.position.set(0, -0.21, 0.465);
+      mouth.scale.set(1.2, 0.25, 1);
+      headGroup.add(mouth);
+
+      // Hair Cap + Bangs + Twin Side Locks + Back Hair
+      const hairCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.555, 32, 32, 0, Math.PI * 2, 0, Math.PI * 0.62),
+        hairMat
+      );
+      hairCap.position.set(0, 0.05, -0.02);
+      hairCap.rotation.x = -0.18;
+      headGroup.add(hairCap);
+
+      // Front bangs
+      const bangPositions = [-0.26, -0.13, 0.0, 0.13, 0.26];
+      bangPositions.forEach((bx, idx) => {
+        const bang = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.34, 14), idx % 2 === 0 ? hairMat : hairAccentMat);
+        bang.position.set(bx, 0.26, 0.43 - Math.abs(bx) * 0.22);
+        bang.rotation.z = Math.PI + bx * 0.25;
+        bang.rotation.x = 0.22;
+        headGroup.add(bang);
+      });
+
+      // Twin flowing side locks (animated)
+      const leftLock = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.88, 16), hairMat);
+      leftLock.position.set(-0.49, -0.24, 0.08);
+      leftLock.rotation.z = Math.PI - 0.12;
+      headGroup.add(leftLock);
+
+      const rightLock = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.88, 16), hairMat);
+      rightLock.position.set(0.49, -0.24, 0.08);
+      rightLock.rotation.z = Math.PI + 0.12;
+      headGroup.add(rightLock);
+
+      // Back hair volume
+      const backHair = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.62, 0.95, 24), hairMat);
+      backHair.position.set(0, -0.22, -0.22);
+      headGroup.add(backHair);
+
+      // Cyber-Anime Headphones
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.57, 0.032, 12, 40, Math.PI), outfitMat);
+      band.position.set(0, 0.06, 0);
+      headGroup.add(band);
+
+      [-1, 1].forEach((side) => {
+        const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.09, 24), outfitMat);
+        cup.rotation.z = Math.PI / 2;
+        cup.position.set(side * 0.56, 0.02, 0.02);
+        headGroup.add(cup);
+
+        const led = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.015, 10, 28), glowMat);
+        led.rotation.y = Math.PI / 2;
+        led.position.set(side * 0.61, 0.02, 0.02);
+        headGroup.add(led);
+      });
+
+      // Touch drag rotation
+      let targetRotY = 0;
+      let targetRotX = 0;
+      let isDragging = false;
+      let prevX = 0;
+      let prevY = 0;
+
+      function onPointerDown(x, y) {
+        isDragging = true;
+        prevX = x;
+        prevY = y;
+      }
+      function onPointerMove(x, y) {
+        if (!isDragging) return;
+        targetRotY += (x - prevX) * 0.008;
+        targetRotX = Math.max(-0.35, Math.min(0.35, targetRotX + (y - prevY) * 0.005));
+        prevX = x;
+        prevY = y;
+      }
+      function onPointerUp() {
+        isDragging = false;
+      }
+
+      window.addEventListener('pointerdown', (e) => onPointerDown(e.clientX, e.clientY));
+      window.addEventListener('pointermove', (e) => onPointerMove(e.clientX, e.clientY));
+      window.addEventListener('pointerup', onPointerUp);
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      const clock = new THREE.Clock();
+      let blinkTimer = 0;
+      let nextBlink = 2.6;
+
+      function animate() {
+        if (ecoMode) { setTimeout(() => requestAnimationFrame(animate), 85); } else { requestAnimationFrame(animate); }
+        const dt = clock.getDelta();
+        const t = clock.elapsedTime;
+
+        // Smooth return when not dragging
+        if (!isDragging) {
+          targetRotY *= 0.96;
+          targetRotX *= 0.96;
+        }
+        root.rotation.y += (targetRotY - root.rotation.y) * 0.1;
+        root.rotation.x += (targetRotX - root.rotation.x) * 0.1;
+
+        // Breathing
+        root.position.y = Math.sin(t * 1.8) * 0.025;
+
+        // Hair sway
+        leftLock.rotation.z = Math.PI - 0.12 + Math.sin(t * 2.1) * 0.04;
+        rightLock.rotation.z = Math.PI + 0.12 - Math.sin(t * 2.1 + 0.5) * 0.04;
+
+        // Blinking
+        blinkTimer += dt;
+        let eyeScaleY = 1.0;
+        if (blinkTimer > nextBlink) {
+          const bPhase = (blinkTimer - nextBlink) / 0.16;
+          if (bPhase < 1.0) {
+            eyeScaleY = Math.max(0.08, Math.abs(Math.cos(bPhase * Math.PI)));
+          } else {
+            blinkTimer = 0;
+            nextBlink = 2.2 + Math.random() * 2.8;
+          }
+        }
+        leftEye.scale.y = eyeScaleY;
+        rightEye.scale.y = eyeScaleY;
+
+        // State-based animations & colors
+        let stateColor = 0x7c6cf0;
+        let headTiltZ = Math.sin(t * 0.9) * 0.03;
+        let headNodX = 0;
+        let mouthOpen = 0.22;
+        let mouthWidth = 1.0;
+
+        if (avatarState === 'listening') {
+          stateColor = 0x22d3ee; // Cyan
+          headTiltZ = 0.08 + Math.sin(t * 2.5) * 0.025;
+          auraRing.scale.setScalar(1.0 + Math.sin(t * 5.0) * 0.05);
+          mouthOpen = 0.3;
+        } else if (avatarState === 'thinking') {
+          stateColor = 0xf59e0b; // Amber
+          headTiltZ = -0.1;
+          headNodX = -0.06;
+          outerRing.rotation.z += dt * 1.8;
+          mouthOpen = 0.18;
+        } else if (avatarState === 'speaking') {
+          stateColor = 0x10b981; // Emerald
+          const hasLivePhoneme = (performance.now() - lastPhonemeTime) < 380;
+          const wave = Math.abs(Math.sin(t * 14.0)) * 0.65 + Math.abs(Math.cos(t * 9.5)) * 0.35;
+          const level = Math.max(audioLevel, wave * 0.75);
+          if (hasLivePhoneme) {
+            mouthOpen = phonemeMouthY * (0.8 + Math.sin(t * 18.0) * 0.2);
+            mouthWidth = phonemeMouthX;
+          } else {
+            mouthOpen = 0.25 + level * 1.35;
+            mouthWidth = 0.9 + level * 0.25;
+          }
+          headNodX = Math.sin(t * 5.5) * 0.04;
+          auraRing.scale.setScalar(1.0 + level * 0.09);
+        } else {
+          auraRing.scale.setScalar(1.0 + Math.sin(t * 1.8) * 0.02);
+        }
+
+        glowMat.color.setHex(stateColor);
+        auraMat.color.setHex(stateColor);
+        rimLight.color.setHex(stateColor);
+
+        headGroup.rotation.z += (headTiltZ - headGroup.rotation.z) * 0.12;
+        headGroup.rotation.x += (headNodX - headGroup.rotation.x) * 0.12;
+        mouth.scale.y += (mouthOpen - mouth.scale.y) * 0.42;
+        mouth.scale.x += (mouthWidth - mouth.scale.x) * 0.35;
+
+        outerRing.rotation.z += dt * 0.25;
+        renderer.render(scene, camera);
+      }
+
+      animate();
+    })();
+
+    // Offline Canvas2D fallback if WebGL or CDN fails
+    function startCanvas2DFallback() {
+      const canvas = document.getElementById('fallback');
+      canvas.style.display = 'block';
+      const ctx = canvas.getContext('2d');
+
+      function resize() {
+        canvas.width = window.innerWidth * (window.devicePixelRatio || 1);
+        canvas.height = window.innerHeight * (window.devicePixelRatio || 1);
+      }
+      resize();
+      window.addEventListener('resize', resize);
+
+      let t = 0;
+      function draw() {
+        t += 0.03;
+        const w = canvas.width;
+        const h = canvas.height;
+        const cx = w / 2;
+        const cy = h / 2;
+        const r = Math.min(w, h) * 0.26;
+
+        ctx.clearRect(0, 0, w, h);
+
+        const color = avatarState === 'listening' ? '#22d3ee'
+          : avatarState === 'thinking' ? '#f59e0b'
+          : avatarState === 'speaking' ? '#10b981'
+          : '#7c6cf0';
+
+        // Outer pulse ring
+        const pulse = 1 + Math.sin(t * (avatarState === 'idle' ? 1.5 : 4.5)) * 0.06;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * 1.35 * pulse, 0, Math.PI * 2);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        // Head
+        ctx.beginPath();
+        ctx.arc(cx, cy + Math.sin(t) * 6, r * 0.85, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffe4d6';
+        ctx.fill();
+
+        // Eyes
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.ellipse(cx - r * 0.28, cy - r * 0.05 + Math.sin(t) * 6, r * 0.1, r * 0.14, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx + r * 0.28, cy - r * 0.05 + Math.sin(t) * 6, r * 0.1, r * 0.14, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Mouth
+        const mOpen = avatarState === 'speaking' ? (0.04 + Math.abs(Math.sin(t * 7)) * 0.12) * r : 0.03 * r;
+        ctx.fillStyle = '#d94b6a';
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + r * 0.34 + Math.sin(t) * 6, r * 0.12, mOpen, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (ecoMode) { setTimeout(() => requestAnimationFrame(draw), 85); } else { requestAnimationFrame(draw); }
+      }
+      draw();
+    }
+  </script>
+</body>
+</html>

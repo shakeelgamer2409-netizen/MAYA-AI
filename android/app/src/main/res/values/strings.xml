@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_service_description">PrivateAgent uses this service to read your screen and perform actions like tapping, scrolling, and typing to automate tasks on your behalf.</string>
+    <string name="accessibility_service_description">Aira uses this service to read your screen and perform actions like tapping, scrolling, typing, and sending WhatsApp voice replies on your behalf.</string>
+    <string name="notification_listener_description">Aira uses this service to read incoming WhatsApp messages and reply with voice messages as your AI agent.</string>
 </resources>

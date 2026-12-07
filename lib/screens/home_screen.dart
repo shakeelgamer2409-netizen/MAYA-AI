@@ -11,6 +11,16 @@ import '../widgets/message_bubble.dart';
 import '../services/telegram_service.dart';
 import '../services/chat_history_service.dart';
 import '../services/notification_service.dart';
+import '../services/aira_native_service.dart';
+import '../services/whatsapp_agent_service.dart';
+import '../services/call_agent_service.dart';
+import '../models/agent_action.dart';
+import '../services/privacy_service.dart';
+import '../services/automation_service.dart';
+import '../widgets/aira_avatar_3d.dart';
+import 'automation_screen.dart';
+import 'builder_screen.dart';
+import 'media_studio_screen.dart';
 import 'settings_screen.dart';
 import 'task_history_screen.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
@@ -32,10 +42,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final VoiceService _voiceService = VoiceService();
   final NotificationService _notificationService = NotificationService();
   late final TelegramService _telegramService;
+  late final WhatsAppAgentService _whatsappAgent;
+  late final CallAgentService _callAgent;
 
   final List<ChatMessage> _messages = [];
   bool _isLoading = false;
   bool _isListening = false;
+  bool _isSpeaking = false;
+  bool _isVerifyingVoice = false;
+  bool _ecoMode = true;
+  bool _privacyShield = true;
+  int? _batteryLevel;
+  String _currentPhoneme = 'closed';
 
   // Custom switch state: 'chat' or 'agent'
   String _mode = 'chat';
@@ -52,6 +70,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _telegramService = TelegramService(_actionHandler, _aiService);
+    _whatsappAgent = WhatsAppAgentService(_aiService)
+      ..onActivity = (sender, incoming, reply) {
+        if (!mounted) return;
+        setState(() {
+          _messages.add(ChatMessage(
+            role: 'assistant',
+            content: 'WhatsApp Voice Reply to $sender\nHeard: "$incoming"\nSent voice: "$reply"',
+          ));
+        });
+        _scrollToBottom();
+        _triggerAutomations('whatsapp_message', contextText: '$sender $incoming');
+      };
+    _callAgent = CallAgentService(_aiService, _voiceService)
+      ..onCallStatus = (status) {
+        if (!mounted) return;
+        setState(() {
+          _messages.add(ChatMessage(role: 'assistant', content: 'Call Agent: $status'));
+        });
+        _scrollToBottom();
+        _triggerAutomations('incoming_call', contextText: status);
+      };
     _initServices();
     _startOverlayHistorySync();
     // Register as the handler for overlay bubble tasks
@@ -62,16 +101,79 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await _aiService.init();
     await _notificationService.requestPermission();
     await _voiceService.init();
+    _voiceService.onSpeakStart = () {
+      if (mounted) setState(() => _isSpeaking = true);
+    };
+    _voiceService.onLipSyncPhoneme = (phoneme) {
+      if (mounted) setState(() => _currentPhoneme = phoneme);
+    };
+    _voiceService.onSpeakComplete = () {
+      if (mounted) {
+        setState(() {
+          _isSpeaking = false;
+          _currentPhoneme = 'closed';
+        });
+      }
+    };
     await _telegramService.init();
+    _whatsappAgent.startListening();
+    _callAgent.startListening();
     await _actionHandler.shizuku.checkAvailability();
+    await _refreshJarvisTelemetry();
 
     if (mounted) {
       setState(() {});
     }
   }
 
+  Future<void> _refreshJarvisTelemetry() async {
+    _ecoMode = await PrivacyService.isEcoBatteryMode();
+    final incognito = await PrivacyService.isIncognitoMode();
+    final pii = await PrivacyService.isPiiRedactionEnabled();
+    _privacyShield = incognito || pii;
+    final status = await AiraNativeService.getDeviceStatus();
+    final rawBat = status['battery'];
+    if (rawBat is int && rawBat >= 0) {
+      _batteryLevel = rawBat;
+      await _triggerAutomations('battery_low', batteryLevel: rawBat);
+    }
+  }
+
+  Future<void> _triggerAutomations(
+    String trigger, {
+    String? contextText,
+    int? batteryLevel,
+  }) async {
+    final matches = await AutomationService.matchingRules(
+      trigger: trigger,
+      contextText: contextText,
+      batteryLevel: batteryLevel,
+    );
+    for (final rule in matches) {
+      if (rule.actionType == 'speak_text') {
+        await _voiceService.speak(rule.actionParam);
+      } else {
+        await _actionHandler.execute(
+          AgentAction(
+            action: rule.actionType,
+            params: {
+              'enable': rule.actionParam == 'true',
+              'mode': rule.actionParam,
+              'app_name': rule.actionParam,
+              'goal': rule.actionParam,
+            },
+            response: rule.name,
+          ),
+          aiService: _aiService,
+        );
+      }
+      await AutomationService.markRun(rule.id);
+    }
+  }
+
   Future<void> _saveSession() async {
     if (_messages.isEmpty) return;
+    if (await PrivacyService.isIncognitoMode()) return;
 
     // Set first user message as session title if not set
     if (_sessionTitle.isEmpty) {
@@ -161,7 +263,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           action,
           aiService: _aiService,
           onProgress: (msg) {
-            developer.log('Task progress: $msg', name: 'PrivateAgent');
+            developer.log('Task progress: $msg', name: 'Aira');
             _sendOverlayEvent('OVERLAY_PROGRESS', msg);
             if (mounted) {
               setState(() {
@@ -207,7 +309,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         await _saveSession();
       } else {
         // Plain text response, we already rendered it, just speak it
-        _voiceService.speak(accumulated);
+        _speakWithAvatar(accumulated);
       }
     } catch (e) {
       if (mounted) {
@@ -238,14 +340,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (!FeatureFlags.floatingOverlayEnabled) return;
     if (!await FlutterOverlayWindow.isPermissionGranted()) return;
 
-    // Never cover PrivateAgent itself. The lifecycle observer will create the
+    // Never cover Aira itself. The lifecycle observer will create the
     // overlay after an automated action moves this app to the background.
     if (_appLifecycleState != AppLifecycleState.paused) return;
 
     if (!await FlutterOverlayWindow.isActive()) {
       await FlutterOverlayWindow.showOverlay(
         enableDrag: true,
-        overlayTitle: 'PrivateAgent',
+        overlayTitle: 'Aira',
         overlayContent: 'Performing task...',
         flag: OverlayFlag.focusPointer,
         alignment: OverlayAlignment.centerRight,
@@ -299,14 +401,47 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> _speakWithAvatar(String text) async {
+    if (text.trim().isEmpty) return;
+    if (mounted) setState(() => _isSpeaking = true);
+    await _voiceService.speak(text);
+    final estMs = (text.length * 65).clamp(1200, 9000);
+    await Future.delayed(Duration(milliseconds: estMs));
+    if (mounted) setState(() => _isSpeaking = false);
+  }
+
   Future<void> _toggleVoice() async {
+    if (_isVerifyingVoice) return;
     if (_isListening) {
       await _voiceService.stopListening();
       setState(() => _isListening = false);
       return;
     }
 
-    setState(() => _isListening = true);
+    final voiceLock = await AiraNativeService.isVoiceLockEnabled();
+    if (voiceLock) {
+      setState(() {
+        _isVerifyingVoice = true;
+        _isListening = true;
+      });
+      final verifyRes = await AiraNativeService.verifySpeaker(durationMs: 2200);
+      if (!mounted) return;
+      setState(() => _isVerifyingVoice = false);
+
+      if (verifyRes['verified'] != true) {
+        setState(() => _isListening = false);
+        final reason = verifyRes['reason'] ?? 'Voice did not match owner';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Voice Lock: $reason'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+        return;
+      }
+    } else {
+      setState(() => _isListening = true);
+    }
 
     await _voiceService.startListening(
       onResult: (text) {
@@ -355,6 +490,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _scrollController.dispose();
     _voiceService.dispose();
     _telegramService.dispose();
+    _whatsappAgent.dispose();
+    _callAgent.dispose();
     super.dispose();
   }
 
@@ -435,7 +572,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (await FlutterOverlayWindow.isActive()) return;
       await FlutterOverlayWindow.showOverlay(
         enableDrag: true,
-        overlayTitle: "PrivateAgent",
+        overlayTitle: "Aira",
         overlayContent: _isLoading
             ? "Performing task..."
             : "Floating Assistant",
@@ -491,18 +628,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
             children: [
               TextSpan(
-                text: 'Private',
+                text: 'Aira',
                 style: TextStyle(
                   fontWeight: FontWeight.w900,
                   color: Theme.of(context).colorScheme.primary,
-                  letterSpacing: -0.5,
+                  letterSpacing: 0.4,
                 ),
               ),
-              const TextSpan(
-                text: 'Agent',
+              TextSpan(
+                text: ' AI',
                 style: TextStyle(
                   fontWeight: FontWeight.w400,
-                  letterSpacing: -0.5,
+                  color: isDark ? Colors.cyanAccent : Colors.blueGrey,
+                  letterSpacing: 0.4,
                 ),
               ),
             ],
@@ -617,6 +755,103 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
+
+              // Interactive 3D Anime Avatar with Jarvis HUD
+              AiraAvatar3D(
+                state: _isListening
+                    ? 'listening'
+                    : (_isLoading
+                        ? 'thinking'
+                        : (_isSpeaking ? 'speaking' : 'idle')),
+                height: 210,
+                ecoMode: _ecoMode,
+                privacyShield: _privacyShield,
+                batteryLevel: _batteryLevel,
+                phoneme: _currentPhoneme,
+                onTap: _isLoading ? null : _toggleVoice,
+              ),
+
+              // Jarvis Quick-Action HUD Strip
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => AutomationScreen(
+                                actionHandler: _actionHandler,
+                              ),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.auto_awesome_rounded, size: 15),
+                        label: const Text('Automate', style: TextStyle(fontSize: 11)),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => BuilderScreen(aiService: _aiService),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.web_rounded, size: 15),
+                        label: const Text('App/Web', style: TextStyle(fontSize: 11)),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => MediaStudioScreen(aiService: _aiService),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.movie_filter_rounded, size: 15),
+                        label: const Text('3D/Video', style: TextStyle(fontSize: 11)),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _isLoading
+                            ? null
+                            : () async {
+                                await _refreshJarvisTelemetry();
+                                if (mounted) {
+                                  _sendMessage('Give me a Jarvis device diagnostics briefing');
+                                }
+                              },
+                        icon: const Icon(Icons.radar_rounded, size: 15),
+                        label: const Text('HUD', style: TextStyle(fontSize: 11)),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
 
               // Chat content area
               Expanded(
@@ -742,7 +977,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   size: 26,
                 ),
                 const SizedBox(width: 12),
-                Text('PrivateAgent', style: headerStyle),
+                Text('Aira', style: headerStyle),
               ],
             ),
           ),
@@ -922,6 +1157,60 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           const Divider(indent: 16, endIndent: 16, height: 20),
 
           // Section TASKS & SETTINGS
+          ListTile(
+            horizontalTitleGap: 8,
+            leading: Icon(
+              Icons.auto_awesome_rounded,
+              color: isDark ? Colors.cyanAccent : Colors.blue,
+              size: 20,
+            ),
+            title: Text('Automation Studio', style: textStyle),
+            onTap: () {
+              Navigator.pop(context);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => AutomationScreen(actionHandler: _actionHandler),
+                ),
+              );
+            },
+          ),
+          ListTile(
+            horizontalTitleGap: 8,
+            leading: Icon(
+              Icons.web_rounded,
+              color: isDark ? Colors.cyanAccent : Colors.blue,
+              size: 20,
+            ),
+            title: Text('App & Web Studio', style: textStyle),
+            onTap: () {
+              Navigator.pop(context);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => BuilderScreen(aiService: _aiService),
+                ),
+              );
+            },
+          ),
+          ListTile(
+            horizontalTitleGap: 8,
+            leading: Icon(
+              Icons.movie_filter_rounded,
+              color: isDark ? Colors.cyanAccent : Colors.blue,
+              size: 20,
+            ),
+            title: Text('Photo, Video & 3D Studio', style: textStyle),
+            onTap: () {
+              Navigator.pop(context);
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => MediaStudioScreen(aiService: _aiService),
+                ),
+              );
+            },
+          ),
           ListTile(
             horizontalTitleGap: 8,
             leading: Icon(

@@ -8,6 +8,10 @@ class VoiceService {
   bool _isInitialized = false;
   bool _isListening = false;
 
+  void Function()? onSpeakStart;
+  void Function(String phoneme)? onLipSyncPhoneme;
+  void Function()? onSpeakComplete;
+
   bool get isListening => _isListening;
 
   Future<void> init() async {
@@ -19,11 +23,37 @@ class VoiceService {
       },
     );
 
-    // Configure TTS
     await _tts.setLanguage('en-US');
     await _tts.setSpeechRate(0.5);
     await _tts.setVolume(1.0);
     await _tts.setPitch(1.0);
+
+    _tts.setStartHandler(() {
+      onSpeakStart?.call();
+    });
+
+    _tts.setProgressHandler((String text, int start, int end, String word) {
+      if (word.isEmpty) return;
+      onLipSyncPhoneme?.call(_wordToPhoneme(word));
+    });
+
+    _tts.setCompletionHandler(() {
+      onLipSyncPhoneme?.call('closed');
+      onSpeakComplete?.call();
+    });
+
+    _tts.setCancelHandler(() {
+      onLipSyncPhoneme?.call('closed');
+      onSpeakComplete?.call();
+    });
+  }
+
+  String _wordToPhoneme(String word) {
+    final w = word.toLowerCase();
+    if (w.contains('o') || w.contains('u')) return 'oh';
+    if (w.contains('a')) return 'aa';
+    if (w.contains('e') || w.contains('i')) return 'ee';
+    return 'aa';
   }
 
   /// Start listening for speech. Returns transcribed text via callback.
@@ -60,12 +90,15 @@ class VoiceService {
   /// Speak text aloud
   Future<void> speak(String text) async {
     if (text.isEmpty) return;
+    if (!_isInitialized) await init();
     await _tts.speak(text);
   }
 
   /// Stop speaking
   Future<void> stopSpeaking() async {
     await _tts.stop();
+    onLipSyncPhoneme?.call('closed');
+    onSpeakComplete?.call();
   }
 
   void dispose() {

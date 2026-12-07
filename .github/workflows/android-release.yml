@@ -37,6 +37,11 @@ jobs:
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk dist/app-universal-release.apk
 
+      - name: Build Play Store App Bundle (AAB)
+        run: |
+          flutter build appbundle --release
+          cp build/app/outputs/bundle/release/app-release.aab dist/aira-playstore.aab
+
       - name: Build architecture-specific APKs
         run: |
           flutter build apk --release --split-per-abi
@@ -44,9 +49,9 @@ jobs:
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk dist/
           cp build/app/outputs/flutter-apk/app-x86_64-release.apk dist/
           cd dist
-          sha256sum *.apk > SHA256SUMS.txt
+          sha256sum *.apk *.aab > SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: private-agent-android
+          name: aira-android
           path: dist/*

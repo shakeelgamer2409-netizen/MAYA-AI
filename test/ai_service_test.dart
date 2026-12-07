@@ -2,6 +2,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:private_agent/services/ai_service.dart';
 
 void main() {
+  test('recognizes Google Gemini API URL and API keys', () {
+    expect(
+      AiService.isGeminiBaseUrl(
+        'https://generativelanguage.googleapis.com/v1beta',
+      ),
+      isTrue,
+    );
+    expect(AiService.isGeminiBaseUrl('https://api.deepseek.com'), isFalse);
+    expect(AiService.isGeminiApiKey('AIzaSyTestKey12345'), isTrue);
+    expect(AiService.isGeminiApiKey('sk-12345'), isFalse);
+    expect(AiService.geminiDefaultModel, 'gemini-2.5-flash');
+  });
+
   test('recognizes only the NVIDIA hosted API URL', () {
     expect(
       AiService.isNvidiaBaseUrl('https://integrate.api.nvidia.com/v1'),

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'dart:developer';
+import 'config/aira_theme.dart';
 import 'config/feature_flags.dart';
 import 'screens/home_screen.dart';
 import 'screens/onboarding_screen.dart';
@@ -19,11 +20,10 @@ void overlayMain() {
         scaffoldBackgroundColor: Colors.transparent,
         cardColor: Colors.white,
         dialogBackgroundColor: Colors.transparent,
-        primaryColor: const Color(0xFF4F46E5),
+        primaryColor: const Color(0xFF5B8CFF),
         useMaterial3: true,
         colorScheme: const ColorScheme.light(
-          background: Colors.transparent,
-          primary: Color(0xFF4F46E5),
+          primary: Color(0xFF5B8CFF),
           surface: Colors.white,
           onSurface: Color(0xFF1E293B),
           onPrimary: Colors.white,
@@ -37,7 +37,7 @@ void overlayMain() {
   );
 }
 
-final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.system);
+final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.dark);
 
 void Function(String task)? onOverlayTask;
 
@@ -57,14 +57,13 @@ void main() async {
     });
   }
 
-  final prefs = await SharedPreferences.getInstance();
-  final themeStr = prefs.getString('themeMode');
-  if (themeStr == 'dark') {
-    themeNotifier.value = ThemeMode.dark;
-  } else {
-    themeNotifier.value = ThemeMode.light;
-  }
+  await AiraThemePalette.loadSavedTheme();
+  final currentPalette = AiraThemePalette.of(airaThemeNotifier.value);
+  themeNotifier.value = currentPalette.brightness == Brightness.dark
+      ? ThemeMode.dark
+      : ThemeMode.light;
 
+  final prefs = await SharedPreferences.getInstance();
   final onboardingCompleted = prefs.getBool('onboarding_completed') ?? false;
 
   runApp(AiraApp(onboardingCompleted: onboardingCompleted));
@@ -76,93 +75,28 @@ class AiraApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<ThemeMode>(
-      valueListenable: themeNotifier,
-      builder: (context, ThemeMode currentMode, child) {
+    return ValueListenableBuilder<AiraThemeType>(
+      valueListenable: airaThemeNotifier,
+      builder: (context, AiraThemeType currentType, child) {
+        final palette = AiraThemePalette.of(currentType);
+        final isDark = palette.brightness == Brightness.dark;
+        SystemChrome.setSystemUIOverlayStyle(
+          SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness:
+                isDark ? Brightness.light : Brightness.dark,
+            statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+            systemNavigationBarColor: palette.bg,
+            systemNavigationBarIconBrightness:
+                isDark ? Brightness.light : Brightness.dark,
+          ),
+        );
         return MaterialApp(
           title: 'Aira',
           debugShowCheckedModeBanner: false,
-          themeMode: currentMode,
-          theme: ThemeData(
-            brightness: Brightness.light,
-            primaryColor: const Color(0xFF4F46E5), // Indigo-600
-            scaffoldBackgroundColor: const Color(
-              0xFFF8FAFC,
-            ), // Slate-50 background
-            colorScheme: const ColorScheme.light(
-              primary: Color(0xFF4F46E5), // Indigo-600
-              secondary: Color(0xFF0EA5E9), // Sky-500
-              surface: Color(0xFFFFFFFF),
-              onSurface: Color(0xFF1E293B), // Slate-800
-              surfaceContainerHighest: Color(0xFFF1F5F9), // Slate-100
-              error: Colors.redAccent,
-            ),
-            useMaterial3: true,
-            appBarTheme: const AppBarTheme(
-              centerTitle: true,
-              elevation: 0,
-              scrolledUnderElevation: 0,
-              backgroundColor: Colors.transparent,
-              foregroundColor: Color(0xFF1E293B),
-              iconTheme: IconThemeData(color: Color(0xFF1E293B)),
-              systemOverlayStyle: SystemUiOverlayStyle(
-                statusBarColor: Colors.transparent,
-                statusBarIconBrightness: Brightness.dark,
-                statusBarBrightness: Brightness.light,
-              ),
-            ),
-            cardTheme: CardThemeData(
-              elevation: 0,
-              color: const Color(0xFFFFFFFF),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-                side: const BorderSide(
-                  color: Color(0xFFE2E8F0),
-                  width: 1.2,
-                ), // Slate-200
-              ),
-            ),
-          ),
-          darkTheme: ThemeData(
-            brightness: Brightness.dark,
-            primaryColor: const Color(0xFF6366F1), // Indigo-500
-            scaffoldBackgroundColor: const Color(
-              0xFF0B0F19,
-            ), // Midnight deep slate
-            colorScheme: const ColorScheme.dark(
-              primary: Color(0xFF6366F1), // Indigo-500
-              secondary: Color(0xFF38BDF8), // Sky-400
-              surface: Color(0xFF151D30), // Midnight gray-blue card background
-              onSurface: Color(0xFFF8FAFC), // Slate-50 text
-              surfaceContainerHighest: Color(0xFF1E293B), // Slate-800
-              error: Colors.redAccent,
-            ),
-            useMaterial3: true,
-            appBarTheme: const AppBarTheme(
-              centerTitle: true,
-              elevation: 0,
-              scrolledUnderElevation: 0,
-              backgroundColor: Colors.transparent,
-              foregroundColor: Color(0xFFF8FAFC),
-              iconTheme: IconThemeData(color: Color(0xFFF8FAFC)),
-              systemOverlayStyle: SystemUiOverlayStyle(
-                statusBarColor: Colors.transparent,
-                statusBarIconBrightness: Brightness.light,
-                statusBarBrightness: Brightness.dark,
-              ),
-            ),
-            cardTheme: CardThemeData(
-              elevation: 0,
-              color: const Color(0xFF151D30),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-                side: BorderSide(
-                  color: const Color(0xFF243049).withOpacity(0.4),
-                  width: 1.2,
-                ),
-              ),
-            ),
-          ),
+          themeMode: isDark ? ThemeMode.dark : ThemeMode.light,
+          theme: palette.toThemeData(),
+          darkTheme: palette.toThemeData(),
           home: onboardingCompleted
               ? const HomeScreen()
               : const OnboardingScreen(),

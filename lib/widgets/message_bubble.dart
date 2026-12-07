@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import '../config/aira_theme.dart';
 import '../models/chat_message.dart';
 
 class MessageBubble extends StatelessWidget {
@@ -11,137 +12,156 @@ class MessageBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final isUser = message.isUser;
 
-    return Align(
-      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.8,
-        ),
-        margin: EdgeInsets.only(
-          left: isUser ? 48 : 8,
-          right: isUser ? 8 : 48,
-          top: 4,
-          bottom: 4,
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: isUser
-              ? Theme.of(context).colorScheme.primary
-              : Theme.of(context).colorScheme.surface,
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(20),
-            topRight: const Radius.circular(20),
-            bottomLeft: Radius.circular(isUser ? 20 : 4),
-            bottomRight: Radius.circular(isUser ? 4 : 20),
-          ),
-          border: isUser
-              ? null
-              : Border.all(
-                  color: Theme.of(context).colorScheme.onSurface.withOpacity(0.08),
-                  width: 1.2,
-                ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(Theme.of(context).brightness == Brightness.dark ? 0.15 : 0.02),
-              blurRadius: 8,
-              offset: const Offset(0, 3),
+    return ValueListenableBuilder<AiraThemeType>(
+      valueListenable: airaThemeNotifier,
+      builder: (context, themeType, _) {
+        final palette = AiraThemePalette.of(themeType);
+        return Align(
+          alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+          child: Container(
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.of(context).size.width * 0.82,
             ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Action result badge
-            if (message.actionResult != null) ...[
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                margin: const EdgeInsets.only(bottom: 8),
-                decoration: BoxDecoration(
-                  color: message.actionResult!.success
-                      ? Colors.green.withOpacity(0.12)
-                      : Colors.red.withOpacity(0.12),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: message.actionResult!.success
-                        ? Colors.green.withOpacity(0.3)
-                        : Colors.red.withOpacity(0.3),
-                    width: 1,
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      message.actionResult!.success
-                          ? Icons.check_circle_rounded
-                          : Icons.error_rounded,
-                      size: 14,
-                      color: message.actionResult!.success
-                          ? Colors.green
-                          : Colors.red,
+            margin: EdgeInsets.only(
+              left: isUser ? 48 : 8,
+              right: isUser ? 8 : 48,
+              top: 5,
+              bottom: 5,
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              gradient: isUser
+                  ? LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [palette.accent1, palette.accent2],
+                    )
+                  : LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [palette.glassStart, palette.glassEnd],
                     ),
-                    const SizedBox(width: 6),
-                    Text(
-                      message.actionResult!.actionType.toUpperCase().replaceAll('_', ' '),
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: message.actionResult!.success
-                            ? Colors.green
-                            : Colors.red,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.5,
+              borderRadius: BorderRadius.only(
+                topLeft: const Radius.circular(20),
+                topRight: const Radius.circular(20),
+                bottomLeft: Radius.circular(isUser ? 20 : 6),
+                bottomRight: Radius.circular(isUser ? 6 : 20),
+              ),
+              border: Border.all(
+                color: isUser
+                    ? palette.accent1.withValues(alpha: 0.4)
+                    : palette.cardBorder,
+                width: 1.1,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: (isUser ? palette.accent1 : Colors.black)
+                      .withValues(alpha: isUser ? 0.20 : 0.08),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (message.actionResult != null) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    margin: const EdgeInsets.only(bottom: 8),
+                    decoration: BoxDecoration(
+                      color: (message.actionResult!.success
+                              ? const Color(0xFF10B981)
+                              : const Color(0xFFEF4444))
+                          .withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: (message.actionResult!.success
+                                ? const Color(0xFF10B981)
+                                : const Color(0xFFEF4444))
+                            .withValues(alpha: 0.35),
+                        width: 1,
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ],
-            // Message text
-            if (isUser)
-              SelectableText(
-                message.content,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onPrimary,
-                  fontSize: 15,
-                  height: 1.4,
-                ),
-              )
-            else
-              MarkdownBody(
-                data: message.content,
-                selectable: true,
-                styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-                  p: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurface,
-                    fontSize: 15,
-                    height: 1.45,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          message.actionResult!.success
+                              ? Icons.check_circle_rounded
+                              : Icons.error_rounded,
+                          size: 14,
+                          color: message.actionResult!.success
+                              ? const Color(0xFF10B981)
+                              : const Color(0xFFEF4444),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          message.actionResult!.actionType
+                              .toUpperCase()
+                              .replaceAll('_', ' '),
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: message.actionResult!.success
+                                ? const Color(0xFF10B981)
+                                : const Color(0xFFEF4444),
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  listBullet: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurface,
-                    fontSize: 15,
+                ],
+                if (isUser)
+                  SelectableText(
+                    message.content,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 15,
+                      height: 1.4,
+                    ),
+                  )
+                else
+                  MarkdownBody(
+                    data: message.content,
+                    selectable: true,
+                    styleSheet:
+                        MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+                      p: TextStyle(
+                        color: palette.textPrimary,
+                        fontSize: 15,
+                        height: 1.45,
+                      ),
+                      listBullet: TextStyle(
+                        color: palette.textPrimary,
+                        fontSize: 15,
+                      ),
+                      code: TextStyle(
+                        color: palette.accent3,
+                        backgroundColor: palette.chipBg,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 4),
+                Text(
+                  _formatTime(message.timestamp),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: isUser
+                        ? Colors.white.withValues(alpha: 0.72)
+                        : palette.textMuted,
                   ),
                 ),
-              ),
-            // Timestamp
-            const SizedBox(height: 4),
-            Text(
-              _formatTime(message.timestamp),
-              style: TextStyle(
-                fontSize: 11,
-                color: isUser
-                    ? Theme.of(context)
-                        .colorScheme
-                        .onPrimary
-                        .withValues(alpha: 0.6)
-                    : Theme.of(context)
-                        .colorScheme
-                        .onSurface
-                        .withValues(alpha: 0.5),
-              ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 

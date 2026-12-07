@@ -6,6 +6,11 @@ import '../services/ai_service.dart';
 import '../services/shizuku_service.dart';
 import '../services/screen_automation_service.dart';
 import '../services/telegram_service.dart';
+import '../services/aira_native_service.dart';
+import '../services/privacy_service.dart';
+import 'automation_screen.dart';
+import 'builder_screen.dart';
+import 'media_studio_screen.dart';
 import 'task_history_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
@@ -45,6 +50,18 @@ class _SettingsScreenState extends State<SettingsScreen>
   bool _useSystemPrompt = true;
   bool _floatingIconEnabled = false;
   bool _isOverlayPermissionGranted = false;
+  bool _voiceLockEnabled = false;
+  bool _hasEnrolledVoice = false;
+  double _voiceThreshold = 0.78;
+  bool _isEnrollingVoice = false;
+  bool _whatsappAutoVoice = false;
+  bool _whatsappIgnoreGroups = true;
+  bool _notifListenerEnabled = false;
+  bool _callAutoAnswer = false;
+  bool _incognitoMode = false;
+  bool _piiRedaction = true;
+  bool _ecoBatteryMode = true;
+  late TextEditingController _callGreetingController;
 
   final Map<String, PermissionStatus> _permissions = {};
 
@@ -75,7 +92,11 @@ class _SettingsScreenState extends State<SettingsScreen>
     _telegramTokenController.addListener(_autoSave);
     _maxTokensController.addListener(_autoSave);
 
+    _callGreetingController = TextEditingController(
+      text: 'Hello, I am Aira, personal assistant. How can I help you?',
+    );
     _checkPermissions();
+    _loadAiraSettings();
     if (FeatureFlags.floatingOverlayEnabled) {
       _checkOverlayStatus();
     }
@@ -92,6 +113,32 @@ class _SettingsScreenState extends State<SettingsScreen>
     }
   }
 
+  Future<void> _loadAiraSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    final hasVoice = await AiraNativeService.hasEnrolledVoice();
+    final lockEnabled = await AiraNativeService.isVoiceLockEnabled();
+    final threshold = await AiraNativeService.getVoiceThreshold();
+    final notifEnabled = await AiraNativeService.isNotificationListenerEnabled();
+    final incognito = await PrivacyService.isIncognitoMode();
+    final pii = await PrivacyService.isPiiRedactionEnabled();
+    final eco = await PrivacyService.isEcoBatteryMode();
+    if (!mounted) return;
+    setState(() {
+      _hasEnrolledVoice = hasVoice;
+      _voiceLockEnabled = lockEnabled;
+      _voiceThreshold = threshold.clamp(0.65, 0.90);
+      _notifListenerEnabled = notifEnabled;
+      _whatsappAutoVoice = prefs.getBool('whatsapp_auto_voice_enabled') ?? false;
+      _whatsappIgnoreGroups = prefs.getBool('whatsapp_ignore_groups') ?? true;
+      _callAutoAnswer = prefs.getBool('call_auto_answer_enabled') ?? false;
+      _incognitoMode = incognito;
+      _piiRedaction = pii;
+      _ecoBatteryMode = eco;
+      _callGreetingController.text = prefs.getString('call_greeting_text') ??
+          'Hello, I am Aira, personal assistant. How can I help you?';
+    });
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -105,6 +152,7 @@ class _SettingsScreenState extends State<SettingsScreen>
     _modelController.dispose();
     _telegramTokenController.dispose();
     _maxTokensController.dispose();
+    _callGreetingController.dispose();
     super.dispose();
   }
 
@@ -726,7 +774,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                       if (await FlutterOverlayWindow.isActive() == false) {
                         await FlutterOverlayWindow.showOverlay(
                           enableDrag: true,
-                          overlayTitle: "PrivateAgent",
+                          overlayTitle: "Aira",
                           overlayContent: "Floating Assistant",
                           flag: OverlayFlag.focusPointer,
                           alignment: OverlayAlignment.centerRight,
@@ -778,6 +826,281 @@ class _SettingsScreenState extends State<SettingsScreen>
             ],
           ),
 
+          // Aira Voice Lock (Owner Only)
+          _buildSettingsCard(
+            icon: Icons.record_voice_over_outlined,
+            title: 'Aira Voice Lock (Owner Only)',
+            subtitle: 'Respond only when your enrolled voice speaks',
+            isDark: isDark,
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Only respond to my voice'),
+                subtitle: Text(_hasEnrolledVoice
+                    ? 'Owner voiceprint enrolled'
+                    : 'Enroll your voice first'),
+                value: _voiceLockEnabled,
+                onChanged: (val) async {
+                  if (val && !_hasEnrolledVoice) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Please enroll your voice first.')),
+                    );
+                    return;
+                  }
+                  await AiraNativeService.setVoiceLockEnabled(val);
+                  setState(() => _voiceLockEnabled = val);
+                },
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed: _isEnrollingVoice
+                          ? null
+                          : () async {
+                              setState(() => _isEnrollingVoice = true);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Speak naturally for 3.5 seconds...'),
+                                  duration: Duration(seconds: 3),
+                                ),
+                              );
+                              final res = await AiraNativeService.enrollOwnerVoice(durationMs: 3500);
+                              if (!mounted) return;
+                              setState(() => _isEnrollingVoice = false);
+                              if (res['success'] == true) {
+                                setState(() => _hasEnrolledVoice = true);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Owner voice enrolled!')),
+                                );
+                              } else {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Enroll failed: ${res['error'] ?? 'try again'}')),
+                                );
+                              }
+                            },
+                      icon: Icon(_isEnrollingVoice ? Icons.hearing : Icons.mic),
+                      label: Text(_isEnrollingVoice ? 'Recording...' : 'Enroll My Voice (3.5s)'),
+                    ),
+                  ),
+                  if (_hasEnrolledVoice) ...[
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: 'Clear Voice Profile',
+                      icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                      onPressed: () async {
+                        await AiraNativeService.clearVoiceProfile();
+                        await AiraNativeService.setVoiceLockEnabled(false);
+                        setState(() {
+                          _hasEnrolledVoice = false;
+                          _voiceLockEnabled = false;
+                        });
+                      },
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text('Match Strictness: ${(_voiceThreshold * 100).round()}%'),
+              Slider(
+                min: 0.65,
+                max: 0.90,
+                divisions: 25,
+                value: _voiceThreshold,
+                onChanged: (v) async {
+                  setState(() => _voiceThreshold = v);
+                  await AiraNativeService.setVoiceThreshold(v);
+                },
+              ),
+            ],
+          ),
+
+          // WhatsApp Auto Voice Agent
+          _buildSettingsCard(
+            icon: Icons.chat_bubble_outline,
+            title: 'WhatsApp Auto Voice Agent',
+            subtitle: 'Reply to incoming WhatsApp messages with AI voice notes',
+            isDark: isDark,
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Auto-reply with voice message'),
+                value: _whatsappAutoVoice,
+                onChanged: (val) async {
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setBool('whatsapp_auto_voice_enabled', val);
+                  setState(() => _whatsappAutoVoice = val);
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Ignore group chats'),
+                value: _whatsappIgnoreGroups,
+                onChanged: (val) async {
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setBool('whatsapp_ignore_groups', val);
+                  setState(() => _whatsappIgnoreGroups = val);
+                },
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Icon(
+                    _notifListenerEnabled ? Icons.check_circle : Icons.warning_amber_rounded,
+                    color: _notifListenerEnabled ? Colors.green : Colors.orange,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _notifListenerEnabled
+                          ? 'Notification Listener active'
+                          : 'Notification access needed to read WhatsApp',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await AiraNativeService.openNotificationListenerSettings();
+                },
+                icon: const Icon(Icons.notifications_active_outlined),
+                label: const Text('Open Notification Access Settings'),
+              ),
+            ],
+          ),
+
+          // Incoming Call AI Agent
+          _buildSettingsCard(
+            icon: Icons.call_outlined,
+            title: 'Incoming Call AI Agent',
+            subtitle: 'Auto-answer calls on speakerphone and talk with caller',
+            isDark: isDark,
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Auto-answer incoming calls'),
+                value: _callAutoAnswer,
+                onChanged: (val) async {
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setBool('call_auto_answer_enabled', val);
+                  setState(() => _callAutoAnswer = val);
+                },
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _callGreetingController,
+                decoration: const InputDecoration(
+                  labelText: 'Call Greeting Message',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (val) async {
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setString('call_greeting_text', val);
+                },
+              ),
+            ],
+          ),
+
+          // Jarvis Privacy Shield & Eco Battery
+          _buildSettingsCard(
+            icon: Icons.shield_outlined,
+            title: 'Jarvis Privacy Shield & Eco Battery',
+            subtitle: 'Zero-log incognito mode, PII redaction, and low battery 3D throttling',
+            isDark: isDark,
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Incognito Zero-Log Mode'),
+                subtitle: const Text('Never save chat history locally'),
+                value: _incognitoMode,
+                onChanged: (val) async {
+                  await PrivacyService.setIncognitoMode(val);
+                  setState(() => _incognitoMode = val);
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Auto PII Redaction'),
+                subtitle: const Text('Mask emails, phone numbers, and OTPs before AI API calls'),
+                value: _piiRedaction,
+                onChanged: (val) async {
+                  await PrivacyService.setPiiRedactionEnabled(val);
+                  setState(() => _piiRedaction = val);
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Eco Battery Mode'),
+                subtitle: const Text('Throttle 3D avatar FPS to save battery'),
+                value: _ecoBatteryMode,
+                onChanged: (val) async {
+                  await PrivacyService.setEcoBatteryMode(val);
+                  setState(() => _ecoBatteryMode = val);
+                },
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await PrivacyService.wipeLocalLogs();
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('All local logs and generated drafts wiped')),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.delete_forever_outlined, color: Colors.redAccent),
+                label: const Text('One-Tap Wipe All Local Data'),
+              ),
+            ],
+          ),
+
+          // Jarvis Studios & Automation
+          _buildSettingsCard(
+            icon: Icons.auto_awesome_outlined,
+            title: 'Jarvis Studios & Automation',
+            subtitle: 'Automations, Business Website/App Builder, and 3D Video/Photo Studio',
+            isDark: isDark,
+            children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.auto_awesome_rounded),
+                title: const Text('Automation Studio'),
+                subtitle: const Text('Trigger rules on WhatsApp, calls, or low battery'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const AutomationScreen()),
+                ),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.web_rounded),
+                title: const Text('App & Business Website Studio'),
+                subtitle: const Text('Generate & export responsive websites and Flutter apps'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => BuilderScreen(aiService: widget.aiService)),
+                ),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.movie_filter_rounded),
+                title: const Text('Photo, Video & 3D Studio'),
+                subtitle: const Text('Generate AI photos, video reels, and 3D motion scenes'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => MediaStudioScreen(aiService: widget.aiService)),
+                ),
+              ),
+            ],
+          ),
+
           // 6. Accessibility Screen Control Card
           _buildSettingsCard(
             icon: Icons.visibility_outlined,
@@ -825,7 +1148,7 @@ class _SettingsScreenState extends State<SettingsScreen>
           // 9. About / Links Card
           _buildSettingsCard(
             icon: Icons.info_outline_rounded,
-            title: 'About PrivateAgent',
+            title: 'About Aira',
             subtitle: 'Resources and repository access',
             isDark: isDark,
             children: [
@@ -1070,7 +1393,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                 const SizedBox(height: 12),
                 if (!isRunning) ...[
                   const Text(
-                    'Tap below to open Accessibility Settings, then find "PrivateAgent Screen Control" and enable it.',
+                    'Tap below to open Accessibility Settings, then find "Aira Screen Control" and enable it.',
                     style: TextStyle(fontSize: 13),
                   ),
                   const SizedBox(height: 12),

@@ -3,6 +3,7 @@ import 'dart:developer' as developer;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/agent_action.dart';
+import 'privacy_service.dart';
 
 class AiResponse {
   final String content;
@@ -60,7 +61,7 @@ class AiService {
   final List<Map<String, String>> _conversationHistory = [];
 
   static const String _systemPrompt = '''
-You are PrivateAgent, a helpful AI assistant that controls an Android phone. You can perform device actions and also have normal conversations.
+You are Aira, a Jarvis-class personal AI assistant built exclusively for your owner. You control the Android phone, respond to your owner's voice, and talk naturally in English or Hinglish. You possess deep, up-to-date expertise in modern and futuristic technology: AI agents and LLM orchestration, full-stack web (Next.js, React, Tailwind, WebGL/Three.js), Flutter and native Android architecture, SaaS and business automation, cybersecurity, cloud/edge computing, spatial/3D interfaces, and energy-efficient mobile systems. You can perform device actions, build futuristic apps and websites, and hold intelligent conversations.
 
 When the user wants to perform a device action, you MUST respond with ONLY a JSON object (no markdown, no code fences, no extra text) in this exact format:
 {"action": "action_name", "params": {"key": "value"}, "response": "What you say to the user"}
@@ -70,13 +71,34 @@ Available actions and their params:
 SIMPLE ACTIONS (single step only):
 - open_app: {"app_name": "YouTube"} - ONLY use this when the user JUST wants to open an app and nothing else
 - make_call: {"contact_name": "Mom"} OR {"phone_number": "1234567890"} - Makes a phone call
+- answer_call: {} - Answers an incoming ringing call on speakerphone
+- end_call: {} - Ends the active phone call
+- set_speakerphone: {"on": true} - Turns speakerphone on or off
 - send_sms: {"contact_name": "John", "message": "Hello"} OR {"phone_number": "123", "message": "Hi"} - Sends SMS
 - search_contact: {"query": "John"} - Searches contacts
 - set_alarm: {"hour": 7, "minute": 30, "label": "Wake up"} - Sets an alarm
 - set_volume: {"level": 50} - Sets volume (0-100)
 - set_brightness: {"level": 50} - Sets brightness (0-100)
+- toggle_flashlight: {"enable": true} - Turns flashlight on/off (omit enable to toggle)
+- set_ringer_mode: {"mode": "silent" | "vibrate" | "normal"} - Changes ringer mode
+- media_control: {"action": "play_pause" | "next" | "previous" | "play" | "pause" | "stop"} - Controls media playback
+- toggle_dnd: {"enable": true} - Turns Do Not Disturb on/off
+- lock_screen: {} - Locks the phone screen
+- open_quick_settings: {} - Pulls down Quick Settings
+- open_recents: {} - Opens recent apps switcher
+- open_system_panel: {"panel": "wifi" | "internet" | "volume" | "bluetooth" | "nfc"} - Opens quick system settings panel
+- get_device_status: {} - Reads battery percentage, charging state, ringer mode, and flashlight status
 - read_screen: {} - Read what's currently on the screen
 - press_back: {} - Press the back button
+- device_diagnostics: {} - Full Jarvis diagnostics (battery, ringer, flashlight, Voice Lock, Privacy Incognito, Eco Mode)
+- speak_briefing: {} - Gives a concise Jarvis status briefing with time, telemetry, and active automations
+- create_automation: {"name": "Night Silence", "trigger": "whatsapp_message" | "incoming_call" | "battery_low" | "manual", "filter": "", "action_type": "toggle_dnd" | "set_ringer_mode" | "toggle_flashlight" | "set_brightness" | "set_volume" | "speak", "action_param": "true"} - Creates a Jarvis automation rule
+- list_automations: {} - Lists all configured automation rules
+- generate_image: {"prompt": "detailed image description", "style": "Anime" | "Photorealistic" | "Cyberpunk 3D" | "Cinematic"} - Generates an AI photo in Aira Creative Studio
+- generate_video: {"prompt": "video story description", "style": "Cinematic" | "Anime"} - Generates an AI storyboard video reel in Aira Creative Studio
+- generate_3d_video: {"prompt": "3D motion scene description"} - Generates an interactive WebGL 3D motion video in Aira Creative Studio
+- build_website: {"prompt": "description of website"} - Builds a responsive HTML5/Tailwind website in Aira App & Web Studio
+- build_app: {"prompt": "description of Flutter app"} - Builds a Flutter mobile app in Aira App & Web Studio
 
 MULTI-STEP TASK (for anything that requires more than one action):
 - execute_task: {"goal": "description of the full task"} - Automatically reads screen, taps, scrolls, types step by step
@@ -100,7 +122,7 @@ For normal conversation (questions, chat, info requests), just respond with plai
 ''';
 
   static const String _chatSystemPrompt = '''
-You are PrivateAgent, a helpful conversational AI assistant. 
+You are Aira, a Jarvis-class personal AI assistant built exclusively for your owner with deep expertise in modern and futuristic technology (AI agents, full-stack web, Flutter/Android, WebGL/3D, SaaS, cybersecurity, and automation). 
 Provide direct, natural, and friendly text responses. You cannot perform device actions or run tools. 
 Answer questions, explain concepts, brainstorm, write emails/messages, and chat with the user in plain text or markdown format.
 ''';
@@ -223,10 +245,18 @@ Answer questions, explain concepts, brainstorm, write emails/messages, and chat 
 
     try {
       // Build the prompt including system instructions
+      final redact = await PrivacyService.isPiiRedactionEnabled();
+      final historyForApi = redact
+          ? _conversationHistory
+              .map((m) => m['role'] == 'user'
+                  ? {'role': 'user', 'content': PrivacyService.redactPii(m['content'] ?? '')}
+                  : m)
+              .toList()
+          : _conversationHistory;
       final systemPrompt = isAgentMode ? _systemPrompt : _chatSystemPrompt;
       final messages = [
         if (_useSystemPrompt) {'role': 'system', 'content': systemPrompt},
-        ..._conversationHistory,
+        ...historyForApi,
       ];
 
       String requestUrl = _baseUrl;
@@ -335,10 +365,18 @@ Answer questions, explain concepts, brainstorm, write emails/messages, and chat 
     }
 
     try {
+      final redact = await PrivacyService.isPiiRedactionEnabled();
+      final historyForApi = redact
+          ? _conversationHistory
+              .map((m) => m['role'] == 'user'
+                  ? {'role': 'user', 'content': PrivacyService.redactPii(m['content'] ?? '')}
+                  : m)
+              .toList()
+          : _conversationHistory;
       final systemPrompt = isAgentMode ? _systemPrompt : _chatSystemPrompt;
       final messages = [
         if (_useSystemPrompt) {'role': 'system', 'content': systemPrompt},
-        ..._conversationHistory,
+        ...historyForApi,
       ];
 
       String requestUrl = _baseUrl;

@@ -26,6 +26,8 @@ class AgentAccessibilityService : AccessibilityService() {
             private set
             
         var eventListener: ((Map<String, Any>) -> Unit)? = null
+        var pendingWhatsAppTarget: String? = null
+        var pendingWhatsAppTimestamp: Long = 0L
 
         fun isRunning(): Boolean = instance != null
     }
@@ -37,6 +39,15 @@ class AgentAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        val pkg = event.packageName?.toString() ?: ""
+        if ((pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b") && pendingWhatsAppTarget != null) {
+            val age = System.currentTimeMillis() - pendingWhatsAppTimestamp
+            if (age > 20000L) {
+                pendingWhatsAppTarget = null
+            } else {
+                handlePendingWhatsAppShare(pendingWhatsAppTarget!!)
+            }
+        }
         val listener = eventListener ?: return
         
         // Filter out events from our own app so we don't record the Stop Overlay button clicks
@@ -511,5 +522,70 @@ class AgentAccessibilityService : AccessibilityService() {
         }
 
         return fallbackApplication ?: if (ownApplicationSeen) ownPackageName else null
+    }
+
+    /** Lock the device screen (Android 9+) */
+    fun lockScreen(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+        } else {
+            false
+        }
+    }
+
+    /** Open quick settings panel */
+    fun openQuickSettings(): Boolean {
+        return performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+    }
+
+    private fun handlePendingWhatsAppShare(targetName: String) {
+        val root = rootInActiveWindow ?: return
+        try {
+            // Check if a Send button is already visible (confirmation / preview screen)
+            val sendNodes = root.findAccessibilityNodeInfosByText("Send")
+            for (node in sendNodes) {
+                if (node.isClickable && (node.contentDescription?.toString()?.equals("Send", ignoreCase = true) == true ||
+                    node.text?.toString()?.equals("Send", ignoreCase = true) == true)) {
+                    node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    pendingWhatsAppTarget = null
+                    return
+                }
+            }
+            // Also check contentDescription "Send"
+            val sendByDesc = findNodeByContentDesc(root, "Send")
+            if (sendByDesc != null && sendByDesc.isClickable) {
+                sendByDesc.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                pendingWhatsAppTarget = null
+                return
+            }
+
+            // Otherwise try to select the target contact in WhatsApp's share picker
+            val targetNodes = root.findAccessibilityNodeInfosByText(targetName)
+            for (node in targetNodes) {
+                var clickable: AccessibilityNodeInfo? = node
+                while (clickable != null && !clickable.isClickable) {
+                    clickable = clickable.parent
+                }
+                if (clickable != null && clickable.isClickable) {
+                    clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    return
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            root.recycle()
+        }
+    }
+
+    private fun findNodeByContentDesc(node: AccessibilityNodeInfo, desc: String): AccessibilityNodeInfo? {
+        if (node.contentDescription?.toString()?.equals(desc, ignoreCase = true) == true) {
+            return node
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findNodeByContentDesc(child, desc)
+            if (found != null) return found
+        }
+        return null
     }
 }

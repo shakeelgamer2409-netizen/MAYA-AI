@@ -16,6 +16,14 @@ class AiService {
   static const String _defaultModel = 'deepseek-chat';
   static const String nvidiaBaseUrl = 'https://integrate.api.nvidia.com/v1';
   static const String nvidiaDefaultModel = 'z-ai/glm-5.2';
+  static const String geminiBaseUrl =
+      'https://generativelanguage.googleapis.com/v1beta';
+  static const String geminiDefaultModel = 'gemini-2.5-flash';
+  static const List<String> geminiModels = [
+    'gemini-2.5-flash',
+    'gemini-2.5-pro',
+    'gemini-2.0-flash',
+  ];
 
   /// Free, general-purpose chat endpoints verified in NVIDIA's NIM catalog.
   /// The live /models response is intersected with this list so unavailable or
@@ -41,6 +49,19 @@ class AiService {
     final uri = Uri.tryParse(baseUrl.trim());
     return uri?.host.toLowerCase() == 'integrate.api.nvidia.com';
   }
+
+  static bool isGeminiBaseUrl(String baseUrl) {
+    final uri = Uri.tryParse(baseUrl.trim());
+    return uri?.host.toLowerCase() == 'generativelanguage.googleapis.com';
+  }
+
+  static bool isGeminiApiKey(String apiKey) {
+    return apiKey.trim().startsWith('AIza');
+  }
+
+  bool get _isGeminiActive =>
+      isGeminiBaseUrl(_baseUrl) ||
+      (isGeminiApiKey(_apiKey ?? '') && !isNvidiaBaseUrl(_baseUrl));
 
   static List<String> filterNvidiaFreeModels(Iterable<String> models) {
     final availableModels = models.toSet();
@@ -159,10 +180,16 @@ Answer questions, explain concepts, brainstorm, write emails/messages, and chat 
     if (baseUrl != null && baseUrl.isNotEmpty) {
       _baseUrl = baseUrl;
       await prefs.setString('api_base_url', baseUrl);
+    } else if (isGeminiApiKey(cleanApiKey)) {
+      _baseUrl = geminiBaseUrl;
+      await prefs.setString('api_base_url', geminiBaseUrl);
     }
     if (model != null && model.isNotEmpty) {
       _model = model;
       await prefs.setString('api_model', model);
+    } else if (isGeminiBaseUrl(_baseUrl) || isGeminiApiKey(cleanApiKey)) {
+      _model = geminiDefaultModel;
+      await prefs.setString('api_model', geminiDefaultModel);
     }
   }
 
@@ -229,6 +256,159 @@ Answer questions, explain concepts, brainstorm, write emails/messages, and chat 
     }
   }
 
+  String _normalizeGeminiModel(String modelName) {
+    var m = modelName.trim();
+    if (m.startsWith('models/')) m = m.substring(7);
+    if (m.isEmpty ||
+        m == _defaultModel ||
+        m == nvidiaDefaultModel ||
+        !m.startsWith('gemini')) {
+      return geminiDefaultModel;
+    }
+    return m;
+  }
+
+  String _cleanGeminiBase() {
+    var b = _baseUrl.trim();
+    if (b.endsWith('/')) b = b.substring(0, b.length - 1);
+    if (b.endsWith('/openai')) b = b.substring(0, b.length - 7);
+    if (!isGeminiBaseUrl(b)) b = geminiBaseUrl;
+    return b;
+  }
+
+  Map<String, dynamic> _buildGeminiPayload(
+    String systemPrompt,
+    List<Map<String, String>> history,
+  ) {
+    final contents = history
+        .map(
+          (m) => {
+            'role': m['role'] == 'assistant' ? 'model' : 'user',
+            'parts': [
+              {'text': m['content'] ?? ''},
+            ],
+          },
+        )
+        .toList();
+    return {
+      if (_useSystemPrompt && systemPrompt.isNotEmpty)
+        'systemInstruction': {
+          'parts': [
+            {'text': systemPrompt},
+          ],
+        },
+      'contents': contents,
+      'generationConfig': {
+        'temperature': _temperature,
+        'maxOutputTokens': _effectiveMaxTokens,
+      },
+    };
+  }
+
+  String _extractGeminiText(Map<String, dynamic> data) {
+    final candidates = data['candidates'];
+    if (candidates is! List || candidates.isEmpty) return '';
+    final content = candidates[0]['content'];
+    if (content is! Map || content['parts'] is! List) return '';
+    final buf = StringBuffer();
+    for (final p in content['parts'] as List) {
+      if (p is Map && p['text'] is String) {
+        buf.write(p['text'] as String);
+      }
+    }
+    return buf.toString();
+  }
+
+  Future<String> _sendGeminiMessage(
+    String systemPrompt,
+    List<Map<String, String>> historyForApi,
+  ) async {
+    final modelName = _normalizeGeminiModel(_model);
+    final url =
+        '${_cleanGeminiBase()}/models/$modelName:generateContent?key=$_apiKey';
+    final response = await http
+        .post(
+          Uri.parse(url),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(_buildGeminiPayload(systemPrompt, historyForApi)),
+        )
+        .timeout(const Duration(minutes: 30));
+
+    if (response.statusCode != 200) {
+      String msg = response.body;
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map && decoded['error'] is Map) {
+          msg = decoded['error']['message']?.toString() ?? response.body;
+        }
+      } catch (_) {}
+      throw Exception('Gemini API error (${response.statusCode}): $msg');
+    }
+
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    final text = _extractGeminiText(data).trim();
+    if (text.isEmpty) {
+      throw Exception('Gemini returned an empty response.');
+    }
+    _conversationHistory.add({'role': 'assistant', 'content': text});
+    return text;
+  }
+
+  Stream<String> _sendGeminiMessageStream(
+    String systemPrompt,
+    List<Map<String, String>> historyForApi,
+  ) async* {
+    final modelName = _normalizeGeminiModel(_model);
+    final url =
+        '${_cleanGeminiBase()}/models/$modelName:streamGenerateContent?alt=sse&key=$_apiKey';
+    final client = http.Client();
+    final request = http.Request('POST', Uri.parse(url));
+    request.headers['Content-Type'] = 'application/json';
+    request.body = jsonEncode(_buildGeminiPayload(systemPrompt, historyForApi));
+
+    final response =
+        await client.send(request).timeout(const Duration(minutes: 30));
+    if (response.statusCode != 200) {
+      final body = await response.stream.bytesToString();
+      client.close();
+      String msg = body;
+      try {
+        final decoded = jsonDecode(body);
+        if (decoded is Map && decoded['error'] is Map) {
+          msg = decoded['error']['message']?.toString() ?? body;
+        }
+      } catch (_) {}
+      throw Exception('Gemini API error (${response.statusCode}): $msg');
+    }
+
+    final accumulated = StringBuffer();
+    final lineStream =
+        response.stream.transform(utf8.decoder).transform(const LineSplitter());
+    await for (final line in lineStream) {
+      final trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      final dataStr = trimmed.substring(5).trim();
+      if (dataStr.isEmpty || dataStr == '[DONE]') continue;
+      try {
+        final json = jsonDecode(dataStr);
+        if (json is Map<String, dynamic>) {
+          final chunk = _extractGeminiText(json);
+          if (chunk.isNotEmpty) {
+            accumulated.write(chunk);
+            yield chunk;
+          }
+        }
+      } catch (_) {}
+    }
+    client.close();
+
+    final finalText = accumulated.toString().trim();
+    if (finalText.isEmpty) {
+      throw Exception('Gemini returned an empty stream.');
+    }
+    _conversationHistory.add({'role': 'assistant', 'content': finalText});
+  }
+
   /// Send a message to the AI and get a response.
   Future<String> sendMessage(String message, {bool isAgentMode = true}) async {
     if (_apiKey == null || _apiKey!.isEmpty) {
@@ -254,6 +434,9 @@ Answer questions, explain concepts, brainstorm, write emails/messages, and chat 
               .toList()
           : _conversationHistory;
       final systemPrompt = isAgentMode ? _systemPrompt : _chatSystemPrompt;
+      if (_isGeminiActive) {
+        return await _sendGeminiMessage(systemPrompt, historyForApi);
+      }
       final messages = [
         if (_useSystemPrompt) {'role': 'system', 'content': systemPrompt},
         ...historyForApi,
@@ -374,6 +557,10 @@ Answer questions, explain concepts, brainstorm, write emails/messages, and chat 
               .toList()
           : _conversationHistory;
       final systemPrompt = isAgentMode ? _systemPrompt : _chatSystemPrompt;
+      if (_isGeminiActive) {
+        yield* _sendGeminiMessageStream(systemPrompt, historyForApi);
+        return;
+      }
       final messages = [
         if (_useSystemPrompt) {'role': 'system', 'content': systemPrompt},
         ...historyForApi,
@@ -518,6 +705,41 @@ Answer questions, explain concepts, brainstorm, write emails/messages, and chat 
     while (true) {
       try {
         currentTry++;
+        if (_isGeminiActive) {
+          final modelName = _normalizeGeminiModel(_model);
+          final url =
+              '${_cleanGeminiBase()}/models/$modelName:generateContent?key=$_apiKey';
+          final response = await http
+              .post(
+                Uri.parse(url),
+                headers: {'Content-Type': 'application/json'},
+                body: jsonEncode(
+                  _buildGeminiPayload(
+                    systemPrompt,
+                    [
+                      {'role': 'user', 'content': prompt},
+                    ],
+                  ),
+                ),
+              )
+              .timeout(const Duration(minutes: 30));
+          if (response.statusCode != 200) {
+            throw Exception(
+              'Gemini API error (${response.statusCode}): ${response.body}',
+            );
+          }
+          final data = jsonDecode(response.body) as Map<String, dynamic>;
+          final content = _extractGeminiText(data).trim();
+          if (content.isEmpty) {
+            throw Exception('Gemini returned an empty task response.');
+          }
+          int tokens = 0;
+          if (data['usageMetadata'] is Map &&
+              data['usageMetadata']['totalTokenCount'] != null) {
+            tokens = (data['usageMetadata']['totalTokenCount'] as num).toInt();
+          }
+          return AiResponse(content, tokens);
+        }
         final messages = [
           if (_useSystemPrompt) {'role': 'system', 'content': systemPrompt},
           {'role': 'user', 'content': prompt},
@@ -655,6 +877,41 @@ Answer questions, explain concepts, brainstorm, write emails/messages, and chat 
     String apiKey,
   ) async {
     try {
+      if (isGeminiBaseUrl(baseUrl) ||
+          (baseUrl.trim().isEmpty && isGeminiApiKey(apiKey))) {
+        var cleanGemini = baseUrl.trim();
+        if (cleanGemini.isEmpty || !isGeminiBaseUrl(cleanGemini)) {
+          cleanGemini = geminiBaseUrl;
+        }
+        if (cleanGemini.endsWith('/')) {
+          cleanGemini = cleanGemini.substring(0, cleanGemini.length - 1);
+        }
+        final res = await http.get(
+          Uri.parse('$cleanGemini/models?key=${apiKey.trim()}'),
+        );
+        if (res.statusCode == 200) {
+          final data = jsonDecode(res.body);
+          if (data is Map && data['models'] is List) {
+            final fetched = <String>[];
+            for (final m in data['models'] as List) {
+              if (m is Map) {
+                final methods = m['supportedGenerationMethods'];
+                if (methods is List && !methods.contains('generateContent')) {
+                  continue;
+                }
+                var name = (m['name'] ?? '').toString();
+                if (name.startsWith('models/')) name = name.substring(7);
+                if (name.contains('gemini')) fetched.add(name);
+              }
+            }
+            if (fetched.isNotEmpty) {
+              return fetched;
+            }
+          }
+          return List<String>.from(geminiModels);
+        }
+        return [];
+      }
       String cleanBaseUrl = baseUrl;
       // Many providers host it at /models, but some require the base URL without /chat/completions logic
       if (cleanBaseUrl.endsWith('/chat/completions')) {

@@ -17,6 +17,7 @@ import '../services/call_agent_service.dart';
 import '../models/agent_action.dart';
 import '../services/privacy_service.dart';
 import '../services/automation_service.dart';
+import '../config/aira_theme.dart';
 import '../widgets/aira_avatar_3d.dart';
 import 'automation_screen.dart';
 import 'builder_screen.dart';
@@ -429,11 +430,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       setState(() => _isVerifyingVoice = false);
 
       if (verifyRes['verified'] != true) {
-        setState(() => _isListening = false);
-        final reason = verifyRes['reason'] ?? 'Voice did not match owner';
+        const lockMessage = 'Sorry mai Arbaaz ki hi hun';
+        setState(() {
+          _isListening = false;
+          _messages.add(ChatMessage(role: 'assistant', content: lockMessage));
+        });
+        _scrollToBottom();
+        unawaited(_speakWithAvatar(lockMessage));
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Voice Lock: $reason'),
+          const SnackBar(
+            content: Text(lockMessage),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -613,89 +619,95 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ValueListenableBuilder<AiraThemeType>(
+      valueListenable: airaThemeNotifier,
+      builder: (context, themeType, _) {
+        final palette = AiraThemePalette.of(themeType);
+        final isDark = palette.brightness == Brightness.dark;
 
-    return Scaffold(
-      backgroundColor: isDark
-          ? const Color(0xFF0C0A15)
-          : const Color(0xFFFFFFFF),
-      appBar: AppBar(
-        title: RichText(
-          text: TextSpan(
-            style: TextStyle(
-              fontSize: 20,
-              color: isDark ? Colors.white : const Color(0xFF1E293B),
-            ),
-            children: [
-              TextSpan(
-                text: 'Aira',
+        return Scaffold(
+          backgroundColor: palette.bg,
+          extendBodyBehindAppBar: false,
+          appBar: AppBar(
+            title: RichText(
+              text: TextSpan(
                 style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  color: Theme.of(context).colorScheme.primary,
-                  letterSpacing: 0.4,
+                  fontSize: 20,
+                  color: palette.textPrimary,
+                ),
+                children: [
+                  TextSpan(
+                    text: 'Aira',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      color: palette.accent1,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                  TextSpan(
+                    text: ' AI',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w400,
+                      color: palette.accent3,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            backgroundColor: Colors.transparent,
+            scrolledUnderElevation: 0,
+            leading: Builder(
+              builder: (ctx) => Padding(
+                padding: const EdgeInsets.only(left: 12, top: 6, bottom: 6),
+                child: GlassIconButton(
+                  palette: palette,
+                  icon: Icons.menu_rounded,
+                  onTap: () => Scaffold.of(ctx).openDrawer(),
                 ),
               ),
-              TextSpan(
-                text: ' AI',
-                style: TextStyle(
-                  fontWeight: FontWeight.w400,
-                  color: isDark ? Colors.cyanAccent : Colors.blueGrey,
-                  letterSpacing: 0.4,
+            ),
+            actions: [
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: GlassIconButton(
+                  palette: palette,
+                  icon: Icons.add_comment_outlined,
+                  onTap: _isLoading ? () {} : _startNewChat,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(right: 12, top: 6, bottom: 6),
+                child: GlassIconButton(
+                  palette: palette,
+                  icon: Icons.settings_rounded,
+                  onTap: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => SettingsScreen(
+                          aiService: _aiService,
+                          shizukuService: _actionHandler.shizuku,
+                          screenAutomationService:
+                              _actionHandler.screenAutomation,
+                          telegramService: _telegramService,
+                        ),
+                      ),
+                    );
+                    await _actionHandler.shizuku.checkAvailability();
+                    if (mounted) setState(() {});
+                  },
                 ),
               ),
             ],
           ),
-        ),
-        backgroundColor: Colors.transparent,
-        scrolledUnderElevation: 0,
-        leading: Builder(
-          builder: (context) => IconButton(
-            icon: const Icon(Icons.menu_rounded),
-            tooltip: 'Menu',
-            onPressed: () => Scaffold.of(context).openDrawer(),
-          ),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.add_comment_outlined),
-            tooltip: 'New chat',
-            onPressed: _isLoading ? null : _startNewChat,
-          ),
-          // Settings Action
-          IconButton(
-            icon: const Icon(Icons.settings_rounded),
-            onPressed: () async {
-              await Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => SettingsScreen(
-                    aiService: _aiService,
-                    shizukuService: _actionHandler.shizuku,
-                    screenAutomationService: _actionHandler.screenAutomation,
-                    telegramService: _telegramService,
-                  ),
-                ),
-              );
-              await _actionHandler.shizuku.checkAvailability();
-              if (mounted) setState(() {});
-            },
-          ),
-        ],
-      ),
-      drawer: _buildDrawer(context, isDark),
-      body: Stack(
-        children: [
-          // Background mesh glows
-          _buildBackgroundGlows(isDark),
-
-          Positioned.fill(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 100, sigmaY: 100),
-              child: Container(color: Colors.transparent),
-            ),
-          ),
-
-          Column(
+          drawer: _buildDrawer(context, isDark, palette),
+          body: LiquidGlassBackground(
+            palette: palette,
+            child: Stack(
+              children: [
+                Column(
             children: [
               // Pill selector switcher
               _buildModeSelector(isDark),
@@ -937,21 +949,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               _buildInputBar(isDark),
             ],
           ),
-        ],
-      ),
-    );
-  }
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    }
 
-  Widget _buildDrawer(BuildContext context, bool isDark) {
-    final drawerBg = isDark ? const Color(0xFF0B0F19) : const Color(0xFFF8FAFC);
+  Widget _buildDrawer(
+    BuildContext context,
+    bool isDark,
+    AiraThemePalette palette,
+  ) {
+    final drawerBg = palette.bg;
     final textStyle = TextStyle(
-      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
+      color: palette.textSecondary,
       fontWeight: FontWeight.w600,
       fontSize: 13.5,
     );
     final headerStyle = TextStyle(
-      color: isDark ? Colors.white : const Color(0xFF1E293B),
-      fontSize: 17,
+      color: palette.textPrimary,
+      fontSize: 18,
       fontWeight: FontWeight.w900,
       letterSpacing: -0.5,
     );
@@ -963,22 +982,47 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           // Drawer Header
           Container(
             padding: const EdgeInsets.only(
-              top: 60,
-              bottom: 20,
-              left: 24,
-              right: 24,
+              top: 56,
+              bottom: 16,
+              left: 20,
+              right: 20,
             ),
             alignment: Alignment.centerLeft,
-            child: Row(
-              children: [
-                Icon(
-                  Icons.smart_toy_rounded,
-                  color: Theme.of(context).primaryColor,
-                  size: 26,
-                ),
-                const SizedBox(width: 12),
-                Text('Aira', style: headerStyle),
-              ],
+            child: GlassCard(
+              palette: palette,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              borderRadius: 18,
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(11),
+                    child: Image.asset(
+                      'assets/app-logo.png',
+                      width: 38,
+                      height: 38,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Aira AI', style: headerStyle),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Created & Managed by Baaz',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: palette.accent3,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
 
@@ -1250,7 +1294,31 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               );
             },
           ),
-          const SizedBox(height: 20),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+            child: GlassCard(
+              palette: palette,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              borderRadius: 16,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.auto_awesome_rounded,
+                      size: 14, color: palette.accent2),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Created & Managed by Baaz',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.3,
+                      color: palette.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );

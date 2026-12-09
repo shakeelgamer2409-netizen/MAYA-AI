@@ -14,6 +14,7 @@ import 'media_studio_screen.dart';
 import 'task_history_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
+import '../config/aira_theme.dart';
 import '../config/feature_flags.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -295,11 +296,12 @@ class _SettingsScreenState extends State<SettingsScreen>
     required List<Widget> children,
     required bool isDark,
   }) {
-    return Card(
+    final palette = AiraThemePalette.of(airaThemeNotifier.value);
+    return GlassCard(
+      palette: palette,
       margin: const EdgeInsets.only(bottom: 20),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
+      padding: const EdgeInsets.all(20),
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
@@ -346,9 +348,8 @@ class _SettingsScreenState extends State<SettingsScreen>
               ],
             ),
             const SizedBox(height: 20),
-            ...children,
-          ],
-        ),
+          ...children,
+        ],
       ),
     );
   }
@@ -404,93 +405,118 @@ class _SettingsScreenState extends State<SettingsScreen>
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Settings',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
-        children: [
-          // 1. Appearance Card
-          _buildSettingsCard(
-            icon: Icons.palette_outlined,
-            title: 'Appearance',
-            subtitle: 'Choose your preferred color theme',
-            isDark: isDark,
-            children: [
-              ValueListenableBuilder<ThemeMode>(
-                valueListenable: themeNotifier,
-                builder: (context, currentMode, _) {
-                  return SizedBox(
-                    width: double.infinity,
-                    child: SegmentedButton<ThemeMode>(
-                      style: SegmentedButton.styleFrom(
-                        selectedBackgroundColor: Theme.of(
-                          context,
-                        ).colorScheme.primary,
-                        selectedForegroundColor: Colors.white,
-                        backgroundColor: isDark
-                            ? const Color(0xFF1E293B)
-                            : Colors.white,
-                        foregroundColor: isDark ? Colors.white : Colors.black87,
-                        side: BorderSide(
-                          color: isDark
-                              ? const Color(0xFF334155)
-                              : const Color(0xFFE2E8F0),
-                        ),
-                      ),
-                      segments: [
-                        ButtonSegment(
-                          value: ThemeMode.system,
-                          label: const Text(
-                            'System',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                            ),
-                          ),
-                          icon: const Icon(Icons.brightness_auto, size: 16),
-                        ),
-                        ButtonSegment(
-                          value: ThemeMode.light,
-                          label: const Text(
-                            'Light',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                            ),
-                          ),
-                          icon: const Icon(Icons.light_mode, size: 16),
-                        ),
-                        ButtonSegment(
-                          value: ThemeMode.dark,
-                          label: const Text(
-                            'Dark',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                            ),
-                          ),
-                          icon: const Icon(Icons.dark_mode, size: 16),
-                        ),
-                      ],
-                      selected: {currentMode},
-                      onSelectionChanged: (Set<ThemeMode> newSelection) async {
-                        final mode = newSelection.first;
-                        themeNotifier.value = mode;
-                        final prefs = await SharedPreferences.getInstance();
-                        await prefs.setString('themeMode', mode.name);
-                      },
-                    ),
-                  );
-                },
+    return ValueListenableBuilder<AiraThemeType>(
+      valueListenable: airaThemeNotifier,
+      builder: (context, currentThemeType, _) {
+        final palette = AiraThemePalette.of(currentThemeType);
+        final isDark = palette.brightness == Brightness.dark;
+        return Scaffold(
+          backgroundColor: palette.bg,
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            title: Text(
+              'Settings',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: palette.textPrimary,
               ),
-            ],
+            ),
           ),
+          body: LiquidGlassBackground(
+            palette: palette,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
+              children: [
+                // 1. Appearance Card
+                _buildSettingsCard(
+                  icon: Icons.palette_outlined,
+                  title: 'Appearance',
+                  subtitle: 'Part 7 Glassmorphic Themes',
+                  isDark: isDark,
+                  children: [
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: AiraThemeType.values.map((type) {
+                        final p = AiraThemePalette.of(type);
+                        final isSelected = type == currentThemeType;
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: () async {
+                            await AiraThemePalette.setTheme(type);
+                            themeNotifier.value =
+                                p.brightness == Brightness.dark
+                                    ? ThemeMode.dark
+                                    : ThemeMode.light;
+                          },
+                          child: Container(
+                            width: 152,
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(16),
+                              color: p.bg,
+                              border: Border.all(
+                                color: isSelected
+                                    ? p.accent1
+                                    : p.cardBorder.withValues(alpha: 0.6),
+                                width: isSelected ? 2 : 1,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Container(
+                                      width: 14,
+                                      height: 14,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: p.accent1,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Container(
+                                      width: 14,
+                                      height: 14,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: p.accent2,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    if (isSelected)
+                                      Icon(Icons.check_circle_rounded,
+                                          size: 16, color: p.accent1),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  p.label,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: p.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  p.subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    color: p.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ),
 
           // 2. AI Engine Config Card
           _buildSettingsCard(
@@ -501,9 +527,18 @@ class _SettingsScreenState extends State<SettingsScreen>
             children: [
               TextField(
                 controller: _apiKeyController,
+                onChanged: (val) {
+                  if (AiService.isGeminiApiKey(val)) {
+                    _baseUrlController.text = AiService.geminiBaseUrl;
+                    if (_modelController.text.trim().isEmpty ||
+                        _modelController.text.trim() == 'deepseek-chat') {
+                      _modelController.text = AiService.geminiDefaultModel;
+                    }
+                  }
+                },
                 decoration: _buildInputDecoration(
                   labelText: 'API Key',
-                  hintText: 'sk-...',
+                  hintText: 'AIza... or sk-...',
                   prefixIcon: const Icon(Icons.key_rounded, size: 18),
                   suffixIcon: IconButton(
                     icon: Icon(
@@ -529,6 +564,18 @@ class _SettingsScreenState extends State<SettingsScreen>
                 spacing: 8,
                 runSpacing: 4,
                 children: [
+                  ActionChip(
+                    avatar: const Icon(Icons.auto_awesome_rounded, size: 16),
+                    label: const Text(
+                      'Google Gemini',
+                      style: TextStyle(fontSize: 11),
+                    ),
+                    tooltip: 'Google Gemini API (AIza...)',
+                    onPressed: () {
+                      _baseUrlController.text = AiService.geminiBaseUrl;
+                      _modelController.text = AiService.geminiDefaultModel;
+                    },
+                  ),
                   ActionChip(
                     label: const Text(
                       'Local Server',
@@ -1196,8 +1243,33 @@ class _SettingsScreenState extends State<SettingsScreen>
               ),
             ],
           ),
+          GlassCard(
+            palette: palette,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            borderRadius: 18,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.auto_awesome_rounded,
+                    size: 16, color: palette.accent2),
+                const SizedBox(width: 8),
+                Text(
+                  'Created & Managed by Baaz',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: palette.textPrimary,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
+      ),
+    );
+      },
     );
   }
 

@@ -3,6 +3,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'dart:ui';
+import '../config/aira_theme.dart';
 import '../config/feature_flags.dart';
 import '../services/ai_service.dart';
 import '../services/screen_automation_service.dart';
@@ -157,7 +158,10 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     setState(() {
       _selectedProvider = provider;
       _validationError = null;
-      if (provider == 'deepseek') {
+      if (provider == 'gemini') {
+        _baseUrlController.text = AiService.geminiBaseUrl;
+        _modelController.text = AiService.geminiDefaultModel;
+      } else if (provider == 'deepseek') {
         _baseUrlController.text = 'https://api.deepseek.com';
         _modelController.text = 'deepseek-chat';
       } else if (provider == 'groq') {
@@ -186,8 +190,17 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     });
 
     final apiKey = _apiKeyController.text.trim();
-    final baseUrl = _baseUrlController.text.trim();
-    final model = _modelController.text.trim();
+    var baseUrl = _baseUrlController.text.trim();
+    var model = _modelController.text.trim();
+    if (AiService.isGeminiApiKey(apiKey) &&
+        !AiService.isGeminiBaseUrl(baseUrl)) {
+      baseUrl = AiService.geminiBaseUrl;
+      _baseUrlController.text = baseUrl;
+      if (model.isEmpty || model == 'deepseek-chat') {
+        model = AiService.geminiDefaultModel;
+        _modelController.text = model;
+      }
+    }
 
     if (baseUrl.isEmpty || model.isEmpty) {
       setState(() {
@@ -401,26 +414,19 @@ class _OnboardingScreenState extends State<OnboardingScreen>
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ValueListenableBuilder<AiraThemeType>(
+      valueListenable: airaThemeNotifier,
+      builder: (context, currentThemeType, _) {
+        final palette = AiraThemePalette.of(currentThemeType);
+        final isDark = palette.brightness == Brightness.dark;
 
-    return Scaffold(
-      backgroundColor: isDark
-          ? const Color(0xFF0B0F19)
-          : const Color(0xFFF8FAFC),
-      body: Stack(
-        children: [
-          // Background fluid glow effect
-          _buildBackgroundGlows(isDark),
-
-          // Blur filter over background glows
-          Positioned.fill(
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 120, sigmaY: 120),
-              child: Container(color: Colors.transparent),
-            ),
-          ),
-
-          SafeArea(
+        return Scaffold(
+          backgroundColor: palette.bg,
+          body: LiquidGlassBackground(
+            palette: palette,
+            child: Stack(
+              children: [
+                SafeArea(
             child: Column(
               children: [
                 // Top Custom Animated Stepper Bar
@@ -455,6 +461,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
           ),
         ],
       ),
+          ),
+        );
+      },
     );
   }
 
@@ -620,10 +629,13 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                     width: 1.5,
                   ),
                 ),
-                child: Icon(
-                  Icons.smart_toy_rounded,
-                  size: 70,
-                  color: Theme.of(context).primaryColor,
+                child: ClipOval(
+                  child: Image.asset(
+                    'assets/app-logo.png',
+                    width: 132,
+                    height: 132,
+                    fit: BoxFit.cover,
+                  ),
                 ),
               ),
             ],
@@ -639,7 +651,27 @@ class _OnboardingScreenState extends State<OnboardingScreen>
               letterSpacing: -0.5,
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              color: Theme.of(context).primaryColor.withValues(alpha: 0.14),
+              border: Border.all(
+                color: Theme.of(context).primaryColor.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Text(
+              'Created & Managed by Baaz',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.4,
+                color: Theme.of(context).primaryColor,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
           Text(
             'Your local, secure, and smart mobile companion. Aira can navigate apps, perform operations, and speak with you.',
             textAlign: TextAlign.center,
@@ -1115,6 +1147,13 @@ class _OnboardingScreenState extends State<OnboardingScreen>
               physics: const BouncingScrollPhysics(),
               children: [
                 _buildProviderCard(
+                  'gemini',
+                  'Gemini',
+                  Icons.auto_awesome_rounded,
+                  isDark,
+                ),
+                const SizedBox(width: 10),
+                _buildProviderCard(
                   'deepseek',
                   'DeepSeek',
                   Icons.analytics_rounded,
@@ -1164,7 +1203,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                   _buildFormTextField(
                     controller: _apiKeyController,
                     label: 'API Key',
-                    hint: 'sk-xxxxxxxxxxxx',
+                    hint: 'AIza... or sk-...',
                     obscure: _obscureKey,
                     isDark: isDark,
                     suffix: IconButton(

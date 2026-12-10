@@ -906,6 +906,25 @@ class _SettingsScreenState extends State<SettingsScreen>
                       onPressed: _isEnrollingVoice
                           ? null
                           : () async {
+                              var micStatus = await Permission.microphone.status;
+                              if (!micStatus.isGranted) {
+                                micStatus = await Permission.microphone.request();
+                              }
+                              if (!mounted) return;
+                              if (!micStatus.isGranted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: const Text('Microphone permission required to enroll voice'),
+                                    action: micStatus.isPermanentlyDenied
+                                        ? SnackBarAction(
+                                            label: 'Settings',
+                                            onPressed: () => openAppSettings(),
+                                          )
+                                        : null,
+                                  ),
+                                );
+                                return;
+                              }
                               setState(() => _isEnrollingVoice = true);
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
@@ -923,7 +942,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                                 );
                               } else {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('Enroll failed: ${res['error'] ?? 'try again'}')),
+                                  SnackBar(content: Text('Enroll failed: ${res['message'] ?? res['error'] ?? 'try again'}')),
                                 );
                               }
                             },

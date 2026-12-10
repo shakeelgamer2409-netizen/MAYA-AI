@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../models/chat_message.dart';
 import '../services/ai_service.dart';
 import '../services/action_handler.dart';
@@ -415,7 +416,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (_isVerifyingVoice) return;
     if (_isListening) {
       await _voiceService.stopListening();
-      setState(() => _isListening = false);
+      if (mounted) setState(() => _isListening = false);
+      return;
+    }
+
+    var micStatus = await Permission.microphone.status;
+    if (!micStatus.isGranted) {
+      micStatus = await Permission.microphone.request();
+    }
+    if (!mounted) return;
+    if (!micStatus.isGranted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Microphone permission required for voice input'),
+          action: micStatus.isPermanentlyDenied
+              ? SnackBarAction(
+                  label: 'Settings',
+                  onPressed: () => openAppSettings(),
+                )
+              : null,
+        ),
+      );
       return;
     }
 
@@ -429,10 +450,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() => _isVerifyingVoice = false);
 
-      if (verifyRes['verified'] != true) {
+      if (verifyRes['matched'] != true) {
+        final reason = (verifyRes['reason'] ?? '').toString();
+        setState(() => _isListening = false);
+        if (reason == 'Mic unavailable' || reason == 'No speech detected') {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                reason == 'Mic unavailable'
+                    ? 'Microphone unavailable. Please check mic permission.'
+                    : 'No speech detected. Please speak clearly and try again.',
+              ),
+            ),
+          );
+          return;
+        }
         const lockMessage = 'Sorry mai Arbaaz ki hi hun';
         setState(() {
-          _isListening = false;
           _messages.add(ChatMessage(role: 'assistant', content: lockMessage));
         });
         _scrollToBottom();
@@ -445,13 +479,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         );
         return;
       }
+      await Future.delayed(const Duration(milliseconds: 250));
+      if (!mounted) return;
     } else {
       setState(() => _isListening = true);
     }
 
-    await _voiceService.startListening(
+    final started = await _voiceService.startListening(
+      onPartialResult: (partial) {
+        if (!mounted) return;
+        setState(() {
+          _textController.text = partial;
+          _textController.selection = TextSelection.fromPosition(
+            TextPosition(offset: _textController.text.length),
+          );
+        });
+      },
       onResult: (text) {
+        if (!mounted) return;
+        _textController.clear();
         _sendMessage(text);
+      },
+      onError: (err) {
+        if (!mounted) return;
+        setState(() => _isListening = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Voice input: $err')),
+        );
       },
       onDone: () {
         if (mounted) {
@@ -459,6 +513,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
       },
     );
+    if (!started && mounted) {
+      setState(() => _isListening = false);
+    }
   }
 
   void _startNewChat() {

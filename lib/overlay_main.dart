@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:developer';
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_overlay_window/flutter_overlay_window.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:speech_to_text/speech_recognition_result.dart';
@@ -29,6 +30,8 @@ class _OverlayAppState extends State<OverlayApp> {
   final ScrollController _scrollController = ScrollController();
   bool _isSent = false;
   bool _isListening = false;
+  bool _speechInitialized = false;
+  String? _speechLocaleId;
   final stt.SpeechToText _speech = stt.SpeechToText();
   final List<ChatMessage> _messages = [];
 
@@ -41,10 +44,37 @@ class _OverlayAppState extends State<OverlayApp> {
   TaskExecutor? _executor;
   Future<void> _overlayHistoryWrite = Future<void>.value();
 
+  Future<void> _initSpeech() async {
+    _speechInitialized = await _speech.initialize(
+      onError: (error) {
+        if (mounted) setState(() => _isListening = false);
+      },
+      onStatus: (status) {
+        if ((status == 'done' || status == 'notListening') && mounted && _isListening) {
+          setState(() => _isListening = false);
+        }
+      },
+    );
+    if (_speechInitialized) {
+      try {
+        final locales = await _speech.locales();
+        for (final preferred in ['en_IN', 'hi_IN', 'en_US']) {
+          final match = locales.where(
+            (l) => l.localeId.toLowerCase() == preferred.toLowerCase(),
+          );
+          if (match.isNotEmpty) {
+            _speechLocaleId = match.first.localeId;
+            break;
+          }
+        }
+      } catch (_) {}
+    }
+  }
+
   @override
   void initState() {
     super.initState();
-    _speech.initialize();
+    _initSpeech();
 
     _aiService = AiService();
     _screenService = ScreenAutomationService();
@@ -169,24 +199,49 @@ class _OverlayAppState extends State<OverlayApp> {
   Future<void> _toggleListening() async {
     if (_isListening) {
       await _speech.stop();
-      setState(() => _isListening = false);
+      if (mounted) setState(() => _isListening = false);
       return;
     }
+
+    var micStatus = await Permission.microphone.status;
+    if (!micStatus.isGranted) {
+      micStatus = await Permission.microphone.request();
+    }
+    if (!mounted || !micStatus.isGranted) return;
+
+    if (!_speechInitialized) {
+      await _initSpeech();
+    }
+    if (!mounted || !_speechInitialized) return;
 
     setState(() => _isListening = true);
     await _speech.listen(
       onResult: (SpeechRecognitionResult result) {
-        if (result.finalResult) {
+        final words = result.recognizedWords.trim();
+        if (!result.finalResult) {
+          if (words.isNotEmpty && mounted) {
+            setState(() {
+              _taskController.text = words;
+            });
+          }
+          return;
+        }
+        if (mounted) {
           setState(() {
             _isListening = false;
-            _taskController.text = result.recognizedWords;
+            _taskController.text = words;
           });
-          _sendTask(result.recognizedWords);
+        }
+        if (words.isNotEmpty) {
+          _sendTask(words);
         }
       },
+      listenFor: const Duration(seconds: 30),
+      pauseFor: const Duration(seconds: 4),
+      localeId: _speechLocaleId,
       listenOptions: stt.SpeechListenOptions(
-        listenMode: stt.ListenMode.confirmation,
-        partialResults: false,
+        listenMode: stt.ListenMode.dictation,
+        partialResults: true,
       ),
     );
   }
